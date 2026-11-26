@@ -484,7 +484,7 @@ plot(
 ```
 Wanneer de stalen werden gekleurd volgens CMV-status, werd geen duidelijke clustering waargenomen. CMV-positieve en CMV-negatieve individuen vertonen een sterke overlap in de eerste twee hoofdcomponenten. Dit suggereert dat CMV-status geen dominante bron van variatie vormt in de globale proteomicsdataset.
 
-PCA lymfocyt
+PCA 
 ```{r}
 plot(
   pca$x[,1],
@@ -513,6 +513,37 @@ cat("Aantal stalen:", nrow(protein_filtered), "\n")
 cat("Aantal eiwitten:", ncol(protein_filtered)-1, "\n")
 ```
 Na kwaliteitscontrole en filtering bleven 867 stalen en 1322 eiwitten beschikbaar voor verdere analyses. De resterende missingness was beperkt (0,21%) en de dataset werd geschikt geacht voor downstream analyses.
+
+
+
+
+```{r fig.width=24, fig.height=12}
+library(ComplexHeatmap)
+library(tidyverse)
+
+ord <- order(age_group)
+
+Heatmap(
+  mat_scaled[ord, ],
+  name = "Z-score",
+  left_annotation = rowAnnotation(
+    AgeGroup = age_group[ord],
+    col = list(
+      AgeGroup = c(
+        "Young Adult" = "steelblue",
+        "Older Adult" = "firebrick"
+      )
+    )
+  ),
+  cluster_rows = FALSE,
+  cluster_columns = TRUE,
+  show_row_names = FALSE,
+  col = colorRamp2(
+    c(-2, 0, 2),
+    c("blue", "white", "red")
+  )
+)
+```
 
 
 
