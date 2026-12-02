@@ -9,6 +9,7 @@ date: "2026-11-19"
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
+#install.packages("limma")
 ```
 
 
@@ -20,6 +21,7 @@ read the csv files
 ```{r cars}
 #Benodige pakketten inladen
 library(tidyverse)
+
 
 #Data inlezen
 sample_data <- read_csv("../Data/sample_metadata.csv")
@@ -100,7 +102,7 @@ ggplot(
 ```
 
 
-Op basis van de plot zien we heel veel missing-value waarden boven de 75%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 75% ontbrekende waarden uitgesloten.
+Op basis van de plot zien we heel veel missing-value waarden boven de 75%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 75% ontbrekende waarden uitgesloten.. 
 ```{r}
 # Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden
 # Maak een opgeschoonde versie van de metadata
@@ -436,35 +438,72 @@ pc2_label <- paste0(
 
 PCA OP BATCH EFFECT
 ```{r}
-ggplot(
-  data.frame(
-    PC1 = pca$x[,1],
-    PC2 = pca$x[,2],
-    Batch = as.factor(metadata_pca$olink_batch_id)
-  ),
-  aes(
-    PC1,
-    PC2,
-    colour = Batch
-  )
-) +
-  geom_point(alpha = 0.7, size = 2) +
-  theme_bw() +
-  labs(
-    title = "PCA volgens Olink batch",
-    x = pc1_label,
-    y = pc2_label,
-    colour = "Batch"
-  )
+library(limma)
+library(ggplot2)
+
+
+# 1. Expressie: sample_kit_id naar rijnamen, rest numerieke matrix (samples x proteïnen)
+expr_mat <- as.data.frame(protein_filtered)
+rownames(expr_mat) <- expr_mat$sample_kit_id
+expr_mat$sample_kit_id <- NULL
+expr_mat <- as.matrix(expr_mat)
+mode(expr_mat) <- "numeric"
+
+# 2. Metadata in dezelfde volgorde als de samples
+metadata_pca <- as.data.frame(data_clean)
+metadata_pca <- metadata_pca[match(rownames(expr_mat), metadata_pca$sample_kit_id), ]
+stopifnot(!anyNA(metadata_pca$sample_kit_id),
+          all(rownames(expr_mat) == metadata_pca$sample_kit_id))
+
+# 3. Batchvariabele (check eerst of er meer dan 1 niveau is)
+table(metadata_pca$olink_batch_id)
+table(metadata_pca$olink_plate_id)
+
+batch <- as.factor(metadata_pca$olink_batch_id)
+# Heeft olink_batch_id maar 1 niveau? Gebruik dan de plaat:
+# batch <- as.factor(metadata_pca$olink_plate_id)
+stopifnot(nlevels(batch) > 1)
+
+# 4. Te beschermen biologie (NA's in deze kolommen eerst controleren)
+colSums(is.na(metadata_pca[, c("subject.ageGroup", "subject.biologicalSex", "sample.visitName")]))
+design <- model.matrix(~ subject.ageGroup + subject.biologicalSex + sample.visitName,
+                       data = metadata_pca)
+
+# 5. Batchcorrectie (limma wil proteïnen x samples -> t())
+expr_corr <- removeBatchEffect(t(expr_mat), batch = batch, design = design)
+expr_corr <- t(expr_corr)   # terug samples x proteïnen
+
+# 6. PCA voor en na
+run_pca <- function(m) {
+  m <- m[, colSums(is.na(m)) == 0 & apply(m, 2, sd) > 0]
+  prcomp(m, center = TRUE, scale. = TRUE)
+}
+pca_voor <- run_pca(expr_mat)
+pca_na   <- run_pca(expr_corr)
+
+plot_pca <- function(p, titel) {
+  v <- summary(p)$importance[2, ] * 100
+  ggplot(data.frame(PC1 = p$x[, 1], PC2 = p$x[, 2], Batch = batch),
+         aes(PC1, PC2, colour = Batch)) +
+    geom_point(alpha = 0.7, size = 2) +
+    theme_bw() +
+    labs(title = titel,
+         x = sprintf("PC1 (%.1f%%)", v[1]),
+         y = sprintf("PC2 (%.1f%%)", v[2]),
+         colour = "Batch")
+}
+
+plot_pca(pca_voor, "PCA volgens Olink batch (voor correctie)")
+plot_pca(pca_na,   "PCA volgens Olink batch (na correctie)")
 ```
-De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata.
+De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata. Na correctie van de de batches beter geordend zodat betere analyse uitgeoverd kan worden.
 
 PCA LEEFTIJD
-```{r}
+````{r}
 ggplot(
   data.frame(
-    PC1 = pca$x[,1],
-    PC2 = pca$x[,2],
+    PC1 = pca_na$x[,1],
+    PC2 = pca_na$x[,2],
     AgeGroup = metadata_pca$subject.ageGroup
   ),
   aes(
@@ -475,10 +514,8 @@ ggplot(
 ) +
   geom_point(alpha = 0.7) +
   theme_bw()
-```
+````
 De leeftijdsgroepen vertonen aanzienlijke overlap. Hoewel een lichte tendens zichtbaar lijkt, worden beide groepen niet duidelijk van elkaar gescheiden.
-
-
 
 
 CONCLUSIE PCA:
