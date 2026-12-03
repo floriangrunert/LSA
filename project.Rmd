@@ -725,6 +725,8 @@ fig_part2_en <- (pA | pB) +
 
 # "In een multivariabel lineair regressiemodel op $n = 95$ onafhankelijke baseline-donoren (leeftijd 25–65 jaar) stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta = 0{,}0236\ \log_2\text{ NPX/jaar}$, 95%-BI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), gecorrigeerd voor CMV-serostatus ($p = 0{,}157$) en biologisch geslacht ($p = 0{,}526$). Het model verklaart 45,4% van de variantie (adjusted $R^2 = 0{,}454$), multicollineariteit is afwezig ($\text{VIF} \le 1{,}04$) en een kwadratische leeftijdsterm verbetert de passing niet ($p = 0{,}951$). Daarmee verwerpen we de nulhypothese en bevestigen we dat hogere leeftijd samengaat met hogere GDF15-niveaus, onafhankelijk van CMV en geslacht"
 
+
+
 ## Part 3: Multiple Testing Study
 In dit onderdeel voeren we een **Differentiële Eiwitexpressie-analyse (DEA)** uit op het gehele Olink-panel om te bepalen welke plasma-eiwitten significant veranderen bij biologische veroudering tussen **jonge volwassenen** (`Young Adult`) en **oudere volwassenen** (`Older Adult`).
 
@@ -972,6 +974,9 @@ Na Benjamini-Hochberg-correctie bleven 236 eiwitten significant geassocieerd met
 top10 <- regression_results %>%
   arrange(p_adj) %>%
   slice(1:10)
+top20 <- regression_results %>%
+  arrange(p_adj) %>%
+  slice(1:20)
 
 ggplot(
   top10,
@@ -1000,5 +1005,91 @@ ggplot(
 ```
 De tien meest significante eiwitten vertoonden allemaal een positieve log2 fold change. Dit wijst erop dat deze eiwitten hoger geëxprimeerd zijn bij oudere volwassenen dan bij jonge volwassenen. De sterkste effecten werden waargenomen voor CGA, CXCL17, EDA2R en NEFL. GDF15, een gekende marker van biologische veroudering, behoorde eveneens tot deze groep van sterk geassocieerde eiwitten.
 
+
+
 CONCLUSIE
 Voor 1322 eiwitten werd een lineair regressiemodel uitgevoerd waarbij gecorrigeerd werd voor batch, biologisch geslacht en CMV-serostatus. Na Benjamini-Hochberg-correctie bleven 236 eiwitten significant geassocieerd met leeftijdsgroep (FDR < 0,05). De meerderheid van deze eiwitten vertoonde een hogere expressie bij oudere volwassenen. De sterkste associaties werden waargenomen voor onder andere CGA, CXCL17, EDA2R, NEFL en GDF15. Deze resultaten suggereren dat veroudering gepaard gaat met omvangrijke veranderingen in het plasma-proteoom.
+
+
+
+
+
+
+
+
+####part 4: machine learning 
+machine learing van alle protein na filtratie
+````{r}
+#install.packages("caret")
+#install.packages("randomForest")
+library(caret)
+baseline_samples <- sample_data %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+
+  
+ml_data <- protein_filtered %>%
+  filter(sample_kit_id %in% baseline_samples$sample_kit_id) %>%
+  inner_join(
+    baseline_samples %>%
+      select(
+        sample_kit_id,
+        AgeGroup = subject.ageGroup
+      ),
+    by = "sample_kit_id"
+  ) %>%
+  drop_na()
+  
+X <- ml_data %>%
+  select(
+    -sample_kit_id,
+    -AgeGroup
+  )
+y <- factor(ml_data$AgeGroup)
+
+set.seed(42)
+
+train_index <- createDataPartition(
+  y,
+  p = 0.8,
+  list = FALSE
+)
+
+X_train <- X[train_index, ]
+X_test <- X[-train_index, ]
+
+y_train <- y[train_index]
+y_test <- y[-train_index]
+
+preproc <- preProcess(
+  X_train,
+  method=c("center","scale")
+)
+
+X_train_scaled <- predict(
+  preproc,
+  X_train
+)
+
+X_test_scaled <- predict(
+  preproc,
+  X_test
+)
+library(randomForest)
+
+set.seed(42)
+
+rf_model <- randomForest(
+  x = X_train_scaled,
+  y = y_train,
+  ntree = 500,
+  importance = TRUE
+)
+
+rf_model
+````
+Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van het plasma-proteoom, werd een Random Forest classifier opgebouwd. De analyse werd beperkt tot één baseline-observatie per donor om pseudoreplicatie te vermijden. Na kwaliteitscontrole waren 1322 eiwitten beschikbaar als predictoren. De outcomevariabele was leeftijdsgroep (Young Adult versus Older Adult). De dataset werd opgesplitst in een trainingsset (80%) en een onafhankelijke testset (20%) met behulp van een gestratificeerde train-test split. De eiwitwaarden werden gestandaardiseerd op basis van de trainingsset en vervolgens gebruikt voor het trainen van een Random Forest met 500 beslissingsbomen. Het model leert hierbij complexe patronen van eiwitexpressie die onderscheid maken tussen jonge en oudere volwassenen. De prestaties werden vervolgens geëvalueerd op de onafhankelijke testset aan de hand van een confusion matrix, accuracy en ROC-AUC.
+
+
+````
