@@ -1,0 +1,2 @@
+"0","protein_anno_clean <- protein_anno %>%"
+"0","  filter(!protein %in% pairs_df$same_assay_as)"

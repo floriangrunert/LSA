@@ -1,0 +1,4 @@
+"0","# Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden"
+"0","# Maak een opgeschoonde versie van de metadata"
+"0","data_clean <- sample_data %>%"
+"0","  select(where(~ mean(is.na(.)) <= 0.75))"

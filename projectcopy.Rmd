@@ -1,0 +1,708 @@
+---
+title: "Groupsproject - Dataset 1: Olink-age"
+output:
+  html_document: default
+  pdf_document: default
+  word_document: default
+date: "2026-11-19"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+---
+PART 1: Explore, preprocess and quality-control the data
+--- 
+## R Markdown
+--- Data inlezen --- 
+read the csv files
+```{r cars}
+#Benodige pakketten inladen
+library(tidyverse)
+
+#Data inlezen
+sample_data <- read_csv("../Data/sample_metadata.csv")
+protein_raw <-read_csv("../Data/proteins_npx_raw.csv")
+protein_anno <- read_csv("../Data/protein_annotation.csv")
+
+head(sample_data, 5)
+head(protein_raw, 5)
+head(protein_anno, 5)
+
+```
+---
+STAP A: DATASTRUCTUUR EN VARIABELE-TYPEN VERKENNEN
+---
+
+```{r data-dimensions}
+#1.Dimensies van de datasets controleren 
+dim(sample_data)
+dim(protein_raw)
+dim(protein_anno)
+
+#2. Biologische steekproefverdeling
+table(sample_data$subject.biologicalSex, dnn = "Geslacht") #aantal mannen en vrouwen
+table(sample_data$cmv_status, dnn = "CMV Status") #aantal proefpersonen positief voor CMV en negatief voor CMV
+table(sample_data$subject.ageGroup, dnn = "Leeftijdsgroep")#hoeveel proefpersonen in jonge vs oudere leeftijdsgroup
+
+#3.datatypes inspecteren
+str(sample_data)
+str(protein_raw)
+str(protein_anno)
+
+#4.Kwaliteitscontrole: controleren of alle stalen een unieke ID hebben (geen NA's)
+sum(is.na(sample_data$sample_kit_id))
+sum(is.na(protein_raw$sample_kit_id))
+
+```
+Krijgen 2x 0 als antwoord bij kwaliteitscontrole. Dit wilt zeggen dat er geen "anonieme" stalen of kwijtgeraakte IDs zijn (NA's). Dit wilt zeggen dat we de 2 datasets veilig aan elkaar kunnen linken.
+---
+STAP B: Missing values bekijken
+--- 
+1. METADATA
+Missing-values in kaart brengen
+```{r missing-meta}
+#Aantal missing values (globaal)
+colSums(is.na(sample_data))
+sum(is.na(sample_data)) #Totaal aantal NA's in de hele tabel
+mean(is.na(sample_data))*100 #Algemene percentage lege cellen
+
+missing_metadata <- sample_data %>%
+  summarise(across(everything(), ~sum(is.na(.)))) %>%  ## betekenis of de functie across?
+  pivot_longer(everything(), names_to = "Variable", values_to = "missing_values") %>%
+  mutate(Missing_Percentage = (missing_values / nrow(sample_data)) * 100) %>%
+  arrange(desc(Missing_Percentage))
+
+print(missing_metadata, n = 40)
+```
+Missing metadata plot
+```{r missing-metadata-plot}
+ggplot(
+  missing_metadata,
+  aes(x = Missing_Percentage)
+) +
+  geom_histogram(
+    bins = 20,
+    fill = "#2E8B57",
+    colour = "black"
+  ) +
+  geom_vline(
+    xintercept = 79, ## waarom passen we dit niet aan 75 zoals herionder te vermelden 
+    colour = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  theme_bw() +
+  labs(
+    title = "Verdeling van ontbrekende waarden in metadata",
+    x = "% ontbrekende waarden",
+    y = "Aantal variabelen"
+  )
+```
+
+
+Op basis van de plot zien we heel veel missing-value waarden boven de 75%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 75% ontbrekende waarden uitgesloten.
+```{r}
+# Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden
+# Maak een opgeschoonde versie van de metadata
+data_clean <- sample_data %>%
+  select(where(~ mean(is.na(.)) <= 0.75))
+```
+
+Bij verschillende klinische bloedmetingen werd telkens hetzelfde aantal ontbrekende waarden (10) waargenomen. Daarom werd nagegaan of deze missing values afkomstig waren van dezelfde stalen.
+```{r}
+# Variabelen waarvoor exact 10 missende waarden werden gevonden
+blood_vars <- c(
+  "bc.wbc",
+  "bc.hemoglobin",
+  "chem.glucose",
+  "chem.sodium",
+  "lip.cholesterol_total"
+)
+
+# Stalen met minstens één ontbrekende bloedmeting
+missing_samples <- sample_data %>%
+  filter(if_any(all_of(blood_vars), is.na)) %>%
+  select(sample_kit_id, all_of(blood_vars))
+
+nrow(missing_samples)
+
+missing_samples
+```
+Hieruit blijkt dat telkens dezelfde 10 proefpersonen verantwoordelijk zijn voor de ontbrekende bloedmetingen. Dit wijst erop dat de missing values niet willekeurig verspreid zijn over de dataset, maar een systematisch patroon vertonen. Mogelijk werden voor deze stalen geen klinische bloedanalyses uitgevoerd of waren de resultaten niet beschikbaar. Omdat voor deze stalen wel proteomicsgegevens aanwezig zijn, werden ze niet uit de dataset verwijderd. Dit kan wijzen op een vroegtijdige sterfte of vroegtijdig vertlaten van het onderzoek. 
+
+2.PROTEIN-RAW
+```{r missing-meta-globaal}
+#Aantal missing values (globaal)
+colSums(is.na(protein_raw))
+sum(is.na(protein_raw)) #Totaal aantal NA's in de hele tabel
+mean(is.na(protein_raw))*100 #Algemene percentage lege cellen
+```
+Missing values
+```{r}
+missing_proteins_raw <- protein_raw %>%
+  summarise(across(everything(), ~sum(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "Variable", values_to = "missing_values") %>%
+  mutate(Missing_Percentage = (missing_values / nrow(protein_raw)) * 100) %>%
+  arrange(desc(Missing_Percentage))
+
+print(missing_proteins_raw, n = 40)
+
+```
+Missing metadata plot
+```{r missing-metadata-plot}
+ggplot(
+  missing_proteins_raw,
+  aes(x = Missing_Percentage)
+) +
+  geom_histogram(
+    bins = 20,
+    fill = "#2E8B57",
+    colour = "black"
+  ) +
+  geom_vline(
+    xintercept = 80,
+    colour = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  theme_bw() +
+  labs(
+    title = "Verdeling van ontbrekende waarden per proteïne",
+    x = "% ontbrekende waarden",
+    y = "Aantal proteïnen"
+  )
+```
+Op basis van de plot zien we heel veel missing-value waarden boven de 82%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 82% ontbrekende waarden uitgesloten.
+```{r}
+# Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden
+# Maak een opgeschoonde versie van de metadata
+missing_proteins_raw <- missing_proteins_raw %>%
+  select(where(~ mean(is.na(.)) <= 0.82))
+```
+
+
+---
+STAP C: dubbele assays zoeken 
+In de annotatietabel controleren we of er eiwitten zijn die via de variabele same_assay_as aan dezelfde Olink-assay gekoppeld zijn. Dergelijke eiwitten vertegenwoordigen hetzelfde onderliggende meetsignaal en kunnen leiden tot redundante informatie in de dataset.
+---
+```{r}
+# Zoek eiwitten die gekoppeld zijn aan dezelfde assay
+duplicate_assays <- protein_anno %>%
+  filter(!is.na(same_assay_as))
+
+# Bekijk hoeveel er zijn
+nrow(duplicate_assays)
+
+# Bekijk welke eiwitten het zijn
+duplicate_assays %>%
+  select(protein, same_assay_as)
+```
+
+Er werden 18 eiwitten geïdentificeerd in de kolom same_assay_as, overeenkomend met 9 unieke duplicate assay-paren. Deze zullen we in de volgende stap samenvoegen omdat ze eigenlijk dezelfde meting voorstellen.
+
+Samenvoegen van de duplicates
+```{r}
+pairs_df <- protein_anno %>%
+  filter(!is.na(same_assay_as)) %>%
+  arrange(n_missing) %>%
+  distinct(olink_id, .keep_all = TRUE)
+
+protein_clean <- protein_raw
+
+for (i in seq_len(nrow(pairs_df))) {
+
+  new_col <- pairs_df$protein[i]
+  old_col <- pairs_df$same_assay_as[i]
+
+  protein_clean[[new_col]] <-
+    coalesce(protein_clean[[new_col]],
+             protein_clean[[old_col]])
+
+  protein_clean[[old_col]] <- NULL
+}
+#Checken of we 9 eiwitkolommen minder hebben
+dim(protein_raw)
+dim(protein_clean)
+```
+
+Na het aanpassen van de eiwitmatrix, moet de annotatiematrix ook worden aangepast. 
+```{r}
+protein_anno_clean <- protein_anno %>%
+  filter(!protein %in% pairs_df$same_assay_as)
+```
+
+Nu willen we nagaan of dit effectief een verbetering is. We checken de missing values opnieuw. 
+```{r}
+# Totaal aantal missende waarden
+sum(is.na(protein_clean))
+
+# Percentage missende waarden
+mean(is.na(protein_clean)) * 100
+```
+
+Dit wilt zeggen dat 0,21% van alle waarden ontbreken. Na het samenvoegen van de duplicate assay-paren werd de missingness opnieuw geëvalueerd. Er bleven 2683 ontbrekende waarden over, wat overeenkomt met slechts 0,21% van alle metingen. Dit wijst erop dat de dataset na preprocessing slechts een zeer beperkt aantal ontbrekende waarden bevat.
+
+---
+STAP D: Eiwitten onder de detectielimiet (LOD)
+---
+Om de kwaliteit van de eiwitmetingen te evalueren, werd voor elk eiwit het percentage waarden onder de detectielimiet (Limit of Detection, LOD) onderzocht. Eiwitten waarvoor een groot deel van de metingen onder de detectielimiet ligt, bevatten mogelijk onvoldoende betrouwbare informatie voor verdere analyses.
+```{r}
+summary(protein_anno_clean$pct_below_lod)
+
+table(protein_anno_clean$pct_below_lod > 50)
+
+lod_summary <- data.frame(
+  categorie = c("≤ 50% onder LOD", "> 50% onder LOD"),
+  aantal = c(
+    sum(protein_anno_clean$pct_below_lod <= 50),
+    sum(protein_anno_clean$pct_below_lod > 50)
+  )
+)
+
+ggplot(lod_summary,
+       aes(x = categorie,
+           y = aantal,
+           fill = categorie)) +
+  geom_col() +
+  theme_bw() +
+  scale_fill_manual(
+    values = c("#2E8B57", "#B22222")
+  ) +
+  labs(
+    title = "Aantal eiwitten boven en onder de LOD-drempel",
+    x = "",
+    y = "Aantal eiwitten"
+  ) +
+  theme(legend.position = "none")
+```
+
+Eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd. Voor deze eiwitten kon de meerderheid van de metingen niet betrouwbaar worden gekwantificeerd, waardoor ze weinig bruikbare informatie bevatten voor verdere analyses.
+```{r}
+#Eiwitten met >50% metingen onder LOD verwijderen
+protein_above_lod <- protein_anno_clean$protein[
+  protein_anno_clean$pct_below_lod <= 50
+]
+
+protein_filtered <- protein_clean %>%
+  select(sample_kit_id, all_of(protein_above_lod))
+
+# Controle aantal overblijvende eiwitten
+ncol(protein_filtered)
+
+```
+In totaal werden 150 eiwitten verwijderd omdat meer dan 50% van hun metingen onder de detectielimiet lag. Na deze filtering bleven 1322 eiwitten beschikbaar voor verdere analyses.
+---
+STAP E: Onmogelijke data verwijderen
+---
+Naast ontbrekende waarden werd ook gecontroleerd op biologisch onwaarschijnlijke of onmogelijke waarden in de metadata. Hierbij werd specifiek gekeken naar negatieve waarden en nulwaarden in numerieke variabelen.
+```{r}
+numeric_vars <- sample_data %>%
+  select(where(is.numeric))
+
+#Controle op 0 waarden
+zero_counts <- sapply(
+  numeric_vars,
+  function(x) sum(x == 0, na.rm = TRUE)
+)
+
+zero_counts[zero_counts > 0]
+
+#Controle op negatieve waarden
+negative_counts <- sapply(
+  numeric_vars,
+  function(x) sum(x < 0, na.rm = TRUE)
+)
+
+negative_counts[negative_counts > 0]
+
+```
+Er werden geen negatieve waarden gevonden. Wel werden 2 nulwaarden voor BMI (am.bmi) en 6 nulwaarden voor lichaamsgewicht (am.weight) vastgesteld. Omdat een BMI of lichaamsgewicht van nul biologisch onmogelijk is, werden deze waarden vervangen door NA.
+
+Correctie van onmogelijke data
+```{r}
+data_clean <- data_clean %>%
+  mutate(
+    am.bmi = na_if(am.bmi, 0),
+    am.weight = na_if(am.weight, 0)
+  )
+
+summary(data_clean$am.bmi)
+summary(data_clean$am.weight)
+```
+---
+STEP F: NOOD AAN TRANSFORMATIE EVALUEREN?
+---
+Vooraleer verdere multivariate analyses uit te voeren, werd onderzocht of een bijkomende transformatie van de eiwitexpressiewaarden noodzakelijk was. Olink NPX-waarden worden standaard gerapporteerd op een log2-schaal. Om dit na te gaan, werden de verdelingen van een willekeurige selectie eiwitten gevisualiseerd.
+```{r}
+set.seed(123)
+
+selected_proteins <- sample(
+  colnames(protein_filtered)[-1],
+  20
+)
+
+plot_data <- protein_filtered %>%
+  select(sample_kit_id, all_of(selected_proteins)) %>%
+  pivot_longer(
+    cols = -sample_kit_id,
+    names_to = "Protein",
+    values_to = "NPX"
+  )
+
+ggplot(plot_data, aes(x = NPX)) +
+  geom_histogram(
+    bins = 30,
+    fill = "#2E8B57",
+    color = "black"
+  ) +
+  facet_wrap(~Protein, ncol = 5) +
+  theme_bw() +
+  labs(
+    title = "Verdeling van 20 willekeurig geselecteerde eiwitten",
+    x = "NPX-waarde",
+    y = "Frequentie"
+  )
+```
+
+De meeste geselecteerde eiwitten vertonen een relatief symmetrische verdeling zonder uitgesproken rechtsscheefheid. Dit patroon is consistent met reeds log2-getransformeerde data. Daarom werd geen bijkomende log-transformatie toegepast.
+
+---
+STEP G: OUTLIERS
+---
+Tot slot werd gecontroleerd op mogelijke uitschieters (outliers) in de eiwitexpressiegegevens. Outliers werden geïdentificeerd aan de hand van de IQR-regel (1,5 × IQR). Omdat extreme eiwitwaarden ook een biologische oorzaak kunnen hebben, werden deze observaties niet automatisch verwijderd.
+```{r}
+protein_numeric <- protein_filtered %>%
+  select(-sample_kit_id)
+
+outliers <- lapply(protein_numeric, function(x) {
+
+  Q1 <- quantile(x, 0.25, na.rm = TRUE)
+  Q3 <- quantile(x, 0.75, na.rm = TRUE)
+  IQR <- Q3 - Q1
+
+  which(
+    x < (Q1 - 1.5 * IQR) |
+    x > (Q3 + 1.5 * IQR)
+  )
+})
+lengths(outliers)
+```
+Hoewel enkele potentiële outliers werden geïdentificeerd met de IQR-regel, werden deze niet verwijderd. De verdelingen van de eiwitten suggereerden dat deze waarden eerder biologisch dan technisch van aard zijn.
+
+---
+STEP H: Principal Component Analysis (PCA) en batch-effect analyse
+---
+
+Om de globale structuur van de dataset te onderzoeken, werd een Principal Component Analysis (PCA) uitgevoerd. PCA laat toe om na te gaan of samples spontaan clusteren op basis van biologische kenmerken (zoals leeftijdsgroep en CMV-status) of technische factoren (zoals Olink batch of plate ID).
+```{r}
+#Eerst werden de metadata en de gefilterde proteomicsdata op elkaar afgestemd zodat beide datasets dezelfde stalen bevatten en in dezelfde volgorde staan.
+# Metadata afstemmen op proteomicsdata
+meta_aligned <- sample_data %>%
+  filter(sample_kit_id %in% protein_filtered$sample_kit_id) %>%
+  arrange(match(sample_kit_id,
+                protein_filtered$sample_kit_id))
+
+# Eiwitmatrix
+protein_matrix <- protein_filtered %>%
+  select(-sample_kit_id)
+
+# Enkel complete cases gebruiken voor PCA -> enkel stalen zonder ontbrekende eiwitmetingen opgenomen in de PCA-analyse
+complete_idx <- complete.cases(protein_matrix)
+
+protein_matrix_pca <- protein_matrix[complete_idx, ]
+metadata_pca <- meta_aligned[complete_idx, ]
+
+# PCA uitvoeren
+pca <- prcomp(
+  protein_matrix_pca,
+  center = TRUE,
+  scale. = TRUE
+)
+# Percentage verklaarde variantie berekenen
+var_exp <- (pca$sdev^2 / sum(pca$sdev^2)) * 100
+
+pc1_label <- paste0(
+  "PC1 (",
+  round(var_exp[1], 1),
+  "%)"
+)
+
+pc2_label <- paste0(
+  "PC2 (",
+  round(var_exp[2], 1),
+  "%)"
+)
+```
+
+PCA VISUALISEREN
+```{r}
+plot(
+  pca$x[,1],
+  pca$x[,2],
+  pch = 16,
+  col = "darkgreen",
+  xlab = pc1_label,
+  ylab = pc2_label,
+  main = "PCA van de proteomicsdata"
+)
+```
+PCA OP BATCH EFFECT
+```{r}
+plot(
+  pca$x[,1],
+  pca$x[,2],
+  col = as.factor(metadata_pca$olink_batch_id),
+  pch = 16,
+  main = "PCA volgens Olink batch"
+)
+```
+De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata.
+
+PCA LEEFTIJD
+```{r}
+plot(
+  pca$x[,1],
+  pca$x[,2],
+  col = as.factor(metadata_pca$subject.ageGroup),
+  pch = 16,
+  main = "PCA volgens leeftijdsgroep"
+)
+```
+De leeftijdsgroepen vertonen aanzienlijke overlap. Hoewel een lichte tendens zichtbaar lijkt, worden beide groepen niet duidelijk van elkaar gescheiden.
+
+PCA CMV-STATUS
+```{r}
+plot(
+  pca$x[,1],
+  pca$x[,2],
+  col = as.factor(metadata_pca$cmv_status),
+  pch = 16,
+  main = "PCA volgens CMV-status"
+)
+```
+Wanneer de stalen werden gekleurd volgens CMV-status, werd geen duidelijke clustering waargenomen. CMV-positieve en CMV-negatieve individuen vertonen een sterke overlap in de eerste twee hoofdcomponenten. Dit suggereert dat CMV-status geen dominante bron van variatie vormt in de globale proteomicsdataset.
+
+PCA lymfocyt
+```{r}
+plot(
+  pca$x[,1],
+  pca$x[,2],
+  pch = 16,
+  col = as.factor(metadata_pca$subject.ethnicity),
+
+  xlab = pc1_label,
+  ylab = pc2_label,
+  main = "PCA van de proteomicsdata"
+)
+```
+
+
+
+CONCLUSIE PCA:
+De PCA suggereerde een beperkte invloed van batch op de totale proteoomvariatie. Daarom werd batch niet vooraf uit de dataset verwijderd. Indien relevant voor de onderzoeksvraag, kan batch later worden opgenomen als covariaat in statistische modellen. Leeftijd lijkt een beperkte invloed te hebben op het proteoomprofiel, terwijl CMV-status geen duidelijke clustering veroorzaakt. De eerste twee hoofdcomponenten bieden bijgevolg weinig bewijs voor een sterk globaal effect van CMV op de eiwitexpressie.
+
+---
+STAP I: Controle voor verdere analyse
+---
+Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate assays werden samengevoegd, eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd en potentiële technische batch-effecten werden geëvalueerd via PCA. De distributie van de NPX-waarden bevestigde dat geen bijkomende log-transformatie nodig was
+
+```{r}
+cat("Aantal stalen:", nrow(protein_filtered), "\n")
+cat("Aantal eiwitten:", ncol(protein_filtered)-1, "\n")
+```
+Na kwaliteitscontrole en filtering bleven 867 stalen en 1322 eiwitten beschikbaar voor verdere analyses. De resterende missingness was beperkt (0,21%) en de dataset werd geschikt geacht voor downstream analyses.
+
+# Part 2
+
+**Onderzoeksvraag:**  
+"Stijgt de plasma-expressie van het verouderingseiwit GDF15 significant met de leeftijd van gezonde volwassenen op baseline, wanneer gecontroleerd wordt voor CMV-serostatus en biologisch geslacht?"
+
+**Hypothese:**
+- **H0:** Op baseline is er geen statistisch significant verband tussen leeftijd en de plasma-expressie van GDF15 ($\beta_{\text{leeftijd}} = 0$), gecorrigeerd voor CMV-serostatus en biologisch geslacht.
+- **H1:** Op baseline stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta_{\text{leeftijd}} > 0$), onafhankelijk van CMV-serostatus en biologisch geslacht.
+
+**Variabelen:**
+- **Outcome (afhankelijke variabele):** `GDF15` (continue NPX-waarde op $\log_2$-schaal uit `protein_clean`).
+- **Hoofdpredictor:** `sample.subjectAgeAtDraw` (continue leeftijd in jaren op het moment van bloedafname).
+- **Covariaten (confounders):** `cmv_status` (categorisch: Negative vs. Positive) en `subject.biologicalSex` (categorisch: Female vs. Male).
+- **Onafhankelijke eenheid:** Eén baseline-meting (vroegste pre-vaccinatie sample) per unieke donor (`subject.subjectGuid`, $n = 95$).
+
+**Statistisch model:**  
+$$\text{GDF15 (NPX)} = \beta_0 + \beta_1 \cdot \text{Leeftijd} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Geslacht} + \varepsilon$$
+# PART 2: MULTIVARIABELE ANALYSE VOOR GDF15 
+# Gebruikt: protein_clean (eiwitdata) + data_clean (metadata)
+
+```{r}
+library(tidyverse)
+library(broom)
+library(car)
+library(patchwork)
+
+```
+
+# STAP 1: Koppelen data en df_baseline aanmaken --> 1 sample per patient
+```{r}
+chosen_protein <- "GDF15"
+
+df_baseline <- inner_join(
+  data_clean %>%
+    select(
+      sample_kit_id,
+      donor_id = `subject.subjectGuid`,
+      age      = `sample.subjectAgeAtDraw`,
+      cmv      = `cmv_status`,
+      sex      = `subject.biologicalSex`,
+      any_of(c("sample.visitName", "sample.daysSinceFirstVisit"))
+    ),
+  protein_clean %>%
+    select(
+      sample_kit_id,
+      protein_npx = all_of(chosen_protein)
+    ),
+  by = "sample_kit_id"
+) %>%
+  { if ("sample.visitName" %in% colnames(.) &&
+        any(grepl("pre|baseline|day\\s*0|v0", .$sample.visitName, ignore.case = TRUE), na.rm = TRUE)) {
+    filter(., grepl("pre|baseline|day\\s*0|v0", sample.visitName, ignore.case = TRUE))
+  } else {
+    .
+  } } %>%
+  arrange(donor_id, age) %>%
+  distinct(donor_id, .keep_all = TRUE) %>%
+  mutate(
+    age         = as.numeric(age),
+    protein_npx = as.numeric(protein_npx),
+    cmv         = factor(cmv),
+    sex         = factor(sex)
+  ) %>%
+  drop_na(protein_npx, age, cmv, sex)
+```
+
+# STAP 2: Multivariabel lineair regressiemodel fitten
+```{r}
+# Model: GDF15 (NPX) ~ Leeftijd + CMV-serostatus + Biologisch geslacht
+model_part2 <- lm(protein_npx ~ age + cmv + sex, data = df_baseline)
+
+cat("\n--- Model Summary ---\n")
+print(summary(model_part2))
+
+# Nette resultatentabel met 95%-betrouwbaarheidsintervallen
+coef_table <- tidy(model_part2, conf.int = TRUE) %>%
+  mutate(
+    est_per_10_yrs  = if_else(term == "age", estimate * 10, NA_real_),
+    low_per_10_yrs  = if_else(term == "age", conf.low * 10, NA_real_),
+    high_per_10_yrs = if_else(term == "age", conf.high * 10, NA_real_),
+    fc_per_10_yrs   = if_else(term == "age", 2^(estimate * 10), NA_real_)
+  )
+
+cat("\n--- Coëfficiënten en 95% betrouwbaarheidsintervallen ---\n")
+print(coef_table)
+
+# Vergelijk model mét leeftijd vs. model zonder leeftijd (alleen CMV + geslacht)
+model_null <- lm(protein_npx ~ cmv + sex, data = df_baseline)
+cat("\n--- ANOVA: Toegevoegde waarde van leeftijd ---\n")
+print(anova(model_null, model_part2))
+```
+
+# STAP 3: Modelaannames controleren (Rubric!)
+```{r}
+# 3A. Multicollineariteit (VIF moet < 5 zijn)
+cat("\n--- Variance Inflation Factors (VIF) ---\n")
+print(vif(model_part2))
+# 3B. Diagnostische plots (Lineariteit, Normaliteit residuen, Homoscedasticiteit, Outliers)
+par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+plot(model_part2)
+par(mfrow = c(1, 1))
+
+# 3C. Check of het verband met leeftijd niet-lineair is (kwadratische term)
+model_quad <- lm(protein_npx ~ poly(age, 2) + cmv + sex, data = df_baseline)
+cat("\n--- Check niet-lineariteit van leeftijd ---\n")
+print(anova(model_part2, model_quad))
+```
+
+# STAP 4: Visualisaties 
+```{r}
+library(tidyverse)
+library(broom)
+library(patchwork)
+
+coef_tbl <- tidy(model_part2, conf.int = TRUE)
+age_row  <- coef_tbl %>% filter(term == "age")
+age_est  <- age_row$estimate
+age_p    <- age_row$p.value
+r2_adj   <- summary(model_part2)$adj.r.squared
+
+# --- Panel A: Scatterplot of GDF15 vs. age by CMV status ---
+pA <- ggplot(df_baseline, aes(x = age, y = protein_npx, colour = cmv, fill = cmv)) +
+  geom_point(alpha = 0.7, size = 2.3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.16, linewidth = 1.05) +
+  scale_colour_manual(values = c("Negative" = "#D95F02", "Positive" = "#1B9E77"), name = "CMV status") +
+  scale_fill_manual(values = c("Negative" = "#D95F02", "Positive" = "#1B9E77"), name = "CMV status") +
+  labs(
+    title = "GDF15 expression vs. age by CMV",
+    subtitle = sprintf("n = %d | \u03b2 = %.4f/yr (p = %.2e) | Adj. R\u00b2 = %.2f",
+                       nrow(df_baseline), age_est, age_p, r2_adj),
+    x = "Age (years)",
+    y = "GDF15 expression (NPX, log2)"
+  ) +
+  theme_classic(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 11),
+    plot.subtitle = element_text(size = 8.8, colour = "grey25"),
+    legend.position = "top",
+    legend.box.margin = margin(b = -4)
+  )
+
+# --- Panel B: Forest plot of adjusted regression effects ---
+forest_tbl <- coef_tbl %>%
+  filter(term != "(Intercept)") %>%
+  mutate(
+    est_plot  = if_else(term == "age", estimate * 10, estimate),
+    low_plot  = if_else(term == "age", conf.low * 10, conf.low),
+    high_plot = if_else(term == "age", conf.high * 10, conf.high),
+    sig_flag  = if_else(p.value < 0.05, "Significant", "Not significant"),
+    label_y   = case_when(
+      term == "age" ~ "Age\n(per 10 yrs)",
+      grepl("^sex", term) ~ "Sex\n(Male vs. Female)",
+      grepl("^cmv", term) ~ "CMV\n(Pos. vs. Neg.)",
+      TRUE ~ term
+    ),
+    label_y = factor(label_y, levels = c(
+      "CMV\n(Pos. vs. Neg.)",
+      "Sex\n(Male vs. Female)",
+      "Age\n(per 10 yrs)"
+    ))
+  )
+
+pB <- ggplot(forest_tbl, aes(x = est_plot, y = label_y, colour = sig_flag)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey45", linewidth = 0.8) +
+  geom_errorbarh(aes(xmin = low_plot, xmax = high_plot), height = 0.18, linewidth = 1) +
+  geom_point(size = 3) +
+  scale_colour_manual(
+    values = c("Significant" = "#B2182B", "Not significant" = "#2B5C8F"),
+    guide = "none"
+  ) +
+  labs(
+    title = "Adjusted effects (95% CI)",
+    subtitle = "Multivariable linear model",
+    x = "Change in NPX (log2)",
+    y = NULL
+  ) +
+  theme_classic(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 11),
+    plot.subtitle = element_text(size = 8.8, colour = "grey25"),
+    plot.margin = margin(t = 4, r = 18, b = 4, l = 4)
+  )
+
+fig_part2_en <- (pA | pB) +
+  plot_layout(widths = c(1.25, 1)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.margin = margin(t = 8, r = 16, b = 6, l = 8))
+
+print(fig_part2_en)
+ggsave("fig_part2_gdf15.png", fig_part2_clean, width = 9.5, height = 4.2, dpi = 300)
+```
+# "In een multivariabel lineair regressiemodel op $n = 95$ onafhankelijke baseline-donoren (leeftijd 25–65 jaar) stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta = 0{,}0236\ \log_2\text{ NPX/jaar}$, 95%-BI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), gecorrigeerd voor CMV-serostatus ($p = 0{,}157$) en biologisch geslacht ($p = 0{,}526$). Het model verklaart 45,4% van de variantie (adjusted $R^2 = 0{,}454$), multicollineariteit is afwezig ($\text{VIF} \le 1{,}04$) en een kwadratische leeftijdsterm verbetert de passing niet ($p = 0{,}951$). Daarmee verwerpen we de nulhypothese en bevestigen we dat hogere leeftijd samengaat met hogere GDF15-niveaus, onafhankelijk van CMV en geslacht"

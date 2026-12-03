@@ -1,0 +1,7 @@
+"0","plot("
+"0","  pca$x[,1],"
+"0","  pca$x[,2],"
+"0","  col = as.factor(metadata_pca$subject.ageGroup),"
+"0","  pch = 16,"
+"0","  main = ""PCA volgens leeftijdsgroep"""
+"0",")"

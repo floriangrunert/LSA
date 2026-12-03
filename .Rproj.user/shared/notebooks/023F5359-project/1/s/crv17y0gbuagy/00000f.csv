@@ -1,0 +1,4 @@
+"0","# Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden"
+"0","# Maak een opgeschoonde versie van de metadata"
+"0","missing_proteins_raw <- missing_proteins_raw %>%"
+"0","  select(where(~ mean(is.na(.)) <= 0.82))"
