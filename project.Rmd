@@ -1044,3 +1044,286 @@ De tien meest significante eiwitten vertoonden allemaal een positieve log2 fold 
 
 CONCLUSIE
 Voor 1322 eiwitten werd een lineair regressiemodel uitgevoerd waarbij gecorrigeerd werd voor batch, biologisch geslacht en CMV-serostatus. Na Benjamini-Hochberg-correctie bleven 236 eiwitten significant geassocieerd met leeftijdsgroep (FDR < 0,05). De meerderheid van deze eiwitten vertoonde een hogere expressie bij oudere volwassenen. De sterkste associaties werden waargenomen voor onder andere CGA, CXCL17, EDA2R, NEFL en GDF15. Deze resultaten suggereren dat veroudering gepaard gaat met omvangrijke veranderingen in het plasma-proteoom.
+
+
+##Part 4: Machine learning
+Onderzoeksvraag:
+Kan de leeftijdsgroep (Young Adult vs Older Adult) voorspeld worden op basis van plasma-eiwitexpressie?
+
+###Stap A: Baseline cohort
+* **Voorkomen van Pseudoreplicatie:** De Olink-dataset bevat herhaalde longitudinale metingen van dezelfde proefpersonen. Het analyseren van alle 867 stalen zonder correctie zou leiden tot afhankelijke observaties, onderschatting van de standaardfouten en kunstmatig lage p-waarden (fout-positieven). Om statistische onafhankelijkheid te garanderen, filteren we de dataset strikt tot **één baseline-staal per unieke donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
+
+```{r}
+baseline_samples <- sample_data %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+table(baseline_samples$subject.ageGroup)
+```
+Enkel baseline-stalen werden opgenomen zodat elke deelnemer slechts één keer voorkomt in de analyse.
+
+###STAP B: Klassebalans
+Omdat machine learning-modellen gevoelig kunnen zijn voor onevenwichtige groepen. Wanneer één klasse sterk oververtegenwoordigd is, kan een model een hoge accuracy behalen door voornamelijk die klasse te voorspellen. Daarom werd eerst gecontroleerd of beide leeftijdsgroepen voldoende vertegenwoordigd waren.
+```{r}
+ggplot(
+  ml_data,
+  aes(
+    x = subject.ageGroup,
+    fill = subject.ageGroup
+  )
+) +
+  geom_bar(width = 0.6) +
+  geom_text(
+    stat = "count",
+    aes(label = after_stat(count)),
+    vjust = -0.5
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Young Adult" = "#377eb8",
+      "Older Adult" = "#e41a1c"
+    )
+  ) +
+  theme_bw() +
+  labs(
+    title = "Age group distribution in the machine learning dataset",
+    x = "Age group",
+    y = "Number of participants"
+  ) +
+  theme(
+    legend.position = "none"
+  )
+```
+De verdeling tussen de leeftijdsgroepen is goed gebalanceerd, met 49 jonge volwassenen en 47 oudere volwassenen. Daarom waren geen bijkomende technieken nodig om klasse-onevenwicht te corrigeren.
+
+###STAP C: Dataset maken
+Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele (subject.ageGroup) gekend is.
+```{r}
+ml_data <- protein_filtered %>%
+  filter(
+    sample_kit_id %in%
+      baseline_samples$sample_kit_id
+  ) %>%
+  inner_join(
+    baseline_samples %>%
+      select(
+        sample_kit_id,
+        subject.ageGroup
+      ),
+    by = "sample_kit_id"
+  )
+
+dim(ml_data)
+table(ml_data$subject.ageGroup)
+```
+De machine learning dataset werd samengesteld door de baseline-metingen te koppelen aan de gefilterde proteomicsdata. De uiteindelijke dataset bevatte 96 onafhankelijke deelnemers en 1322 eiwitmetingen. De uitkomstvariabele was leeftijdsgroep (Young Adult versus Older Adult).
+
+###STAP D: Test/Train split
+Machine learning heeft als doel voorspellingen te maken of nieuw, ongeziene data. Daarom splitsen we de dataset op in trainingsdata (80%) en testdata (20%). Daarnaast behouden we de verhouding tussen jonge en oudere volwassenen in beide datasets. 
+```{r}
+install.packages("caret")
+```
+
+```{r}
+library(caret)
+
+set.seed(123)
+
+train_idx <- createDataPartition(
+  ml_data$subject.ageGroup,
+  p = 0.8,
+  list = FALSE
+)
+
+train_data <- ml_data[train_idx, ]
+test_data  <- ml_data[-train_idx, ]
+
+#controle
+dim(train_data)
+
+dim(test_data)
+
+table(train_data$subject.ageGroup)
+
+table(test_data$subject.ageGroup)
+```
+De machine learning dataset werd opgesplitst in een trainingset (N = 78) en een onafhankelijke testset (N = 18). Door gebruik te maken van stratificatie bleef de verdeling tussen jonge en oudere volwassenen behouden. De trainingset bevatte 40 jonge en 38 oudere volwassenen, terwijl de testset exact gebalanceerd was met 9 jonge en 9 oudere volwassenen.
+
+###STAP E: Preprocessing en schaling zonder data leakage
+Machine learning-modellen kunnen beïnvloed worden door verschillen in schaal tussen voorspellers. Daarom werd eerst nagegaan of de eiwitmetingen vergelijkbare verdelingen en spreidingen vertoonden.
+```{r}
+# Enkel eiwitmetingen behouden
+x_train <- train_data %>%
+  select(
+    -sample_kit_id,
+    -subject.ageGroup
+  )
+
+x_test <- test_data %>%
+  select(
+    -sample_kit_id,
+    -subject.ageGroup
+  )
+```
+
+```{r}
+# Willekeurige selectie van 10 eiwitten visualiseren om te kijken of schaling nodig is 
+
+set.seed(123)
+
+selected_proteins <- sample(
+  colnames(x_train),
+  10
+)
+
+plot_data <- x_train %>%
+  select(all_of(selected_proteins)) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Protein",
+    values_to = "NPX"
+  )
+
+ggplot(
+  plot_data,
+  aes(
+    x = Protein,
+    y = NPX
+  )
+) +
+  geom_boxplot(fill = "#377eb8") +
+  coord_flip() +
+  theme_bw() +
+  labs(
+    title = "Verdeling van willekeurig geselecteerde eiwitten",
+    x = "Eiwit",
+    y = "NPX"
+  )
+```
+De distributies van de geselecteerde eiwitten vertoonden duidelijke verschillen in zowel gemiddelde expressie als spreiding. Sommige eiwitten hadden voornamelijk waarden rond nul, terwijl andere aanzienlijk hogere NPX-waarden vertoonden. Om te vermijden dat eiwitten met grotere schalen een onevenredig grote invloed zouden hebben op het classificatiemodel, werden de eiwitmetingen genormaliseerd met behulp van een Z-score transformatie.
+```{r}
+# Gemiddelden en standaarddeviaties berekenen op de trainingset
+
+train_means <- apply(
+  x_train,
+  2,
+  mean
+)
+
+train_sds <- apply(
+  x_train,
+  2,
+  sd
+)
+
+# Trainingset schalen
+
+x_train_scaled <- scale(
+  x_train,
+  center = train_means,
+  scale = train_sds
+)
+
+# Testset schalen met dezelfde parameters
+
+x_test_scaled <- scale(
+  x_test,
+  center = train_means,
+  scale = train_sds
+)
+```
+Om data leakage te vermijden werden het gemiddelde en de standaarddeviatie uitsluitend berekend op de trainingset. Deze parameters werden vervolgens gebruikt om zowel de trainings- als de testset te schalen.
+
+```{r}
+#Bewijs dat de schaling heeft gewerkt
+# Geschaalde trainingset omzetten naar dataframe
+
+x_train_scaled_df <- as.data.frame(x_train_scaled)
+
+# Dezelfde 10 eiwitten visualiseren na schaling
+
+plot_data_scaled <- x_train_scaled_df %>%
+  select(all_of(selected_proteins)) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Protein",
+    values_to = "NPX_scaled"
+  )
+
+ggplot(
+  plot_data_scaled,
+  aes(
+    x = Protein,
+    y = NPX_scaled
+  )
+) +
+  geom_boxplot(fill = "#e41a1c") +
+  coord_flip() +
+  theme_bw() +
+  labs(
+    title = "Verdeling van dezelfde eiwitten na Z-score normalisatie",
+    x = "Eiwit",
+    y = "Gestandaardiseerde waarde"
+  )
+```
+Na Z-score normalisatie werden de verdelingen van de eiwitten opnieuw gevisualiseerd. De verschillen in schaal en spreiding tussen de eiwitten werden sterk gereduceerd, waardoor alle voorspellers een vergelijkbare bijdrage kunnen leveren aan het machine learning model.
+
+###STAP F: Machine learning modellen
+Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Het eerste model, een Random Forest-classifier, maakt gebruik van alle beschikbare eiwitten en kan complexe, niet-lineaire patronen in de data detecteren. Het tweede model bestaat uit een logistische regressie gebaseerd op de 20 meest significante eiwitten uit de differentiële expressieanalyse (Part 3). Door beide modellen te vergelijken, kan worden nagegaan of een compact biomarkerpanel vergelijkbare prestaties behaalt als een model dat gebruikmaakt van het volledige proteoom.
+
+Model 1: Random Forest
+Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
+
+```{r}
+#package laden
+
+
+install.packages("randomForest")
+
+```
+```{r}
+library(randomForest)
+
+# Trainings- en testset combineren met de geschaalde eiwitten
+
+rf_train <- data.frame(
+  AgeGroup = train_data$subject.ageGroup,
+  x_train_scaled
+)
+
+rf_test <- data.frame(
+  AgeGroup = test_data$subject.ageGroup,
+  x_test_scaled
+)
+
+# Controle op missende waarden
+
+sum(is.na(rf_train))
+sum(is.na(rf_test))
+
+# Verwijder observaties met missende waarden
+
+rf_train <- na.omit(rf_train)
+rf_test <- na.omit(rf_test)
+
+# Controle opnieuw
+
+sum(is.na(rf_train))
+sum(is.na(rf_test))
+
+# Random Forest model trainen
+
+set.seed(123)
+
+rf_model <- randomForest(
+  AgeGroup ~ .,
+  data = rf_train,
+  ntree = 500,
+  importance = TRUE
+)
+
+# Samenvatting van het model
+
+rf_model
+```
+Model 2: 
