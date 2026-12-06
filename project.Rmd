@@ -1062,7 +1062,30 @@ table(baseline_samples$subject.ageGroup)
 ```
 Enkel baseline-stalen werden opgenomen zodat elke deelnemer slechts één keer voorkomt in de analyse.
 
-###STAP B: Klassebalans
+
+###STAP B: Dataset maken
+Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele (subject.ageGroup) gekend is.
+```{r}
+ml_data <- protein_filtered %>%
+  filter(
+    sample_kit_id %in%
+      baseline_samples$sample_kit_id
+  ) %>%
+  inner_join(
+    baseline_samples %>%
+      select(
+        sample_kit_id,
+        subject.ageGroup
+      ),
+    by = "sample_kit_id"
+  )
+
+dim(ml_data)
+table(ml_data$subject.ageGroup)
+```
+De machine learning dataset werd samengesteld door de baseline-metingen te koppelen aan de gefilterde proteomicsdata. De uiteindelijke dataset bevatte 96 onafhankelijke deelnemers en 1322 eiwitmetingen. De uitkomstvariabele was leeftijdsgroep (Young Adult versus Older Adult).
+
+###STAP C: Klassebalans
 Omdat machine learning-modellen gevoelig kunnen zijn voor onevenwichtige groepen. Wanneer één klasse sterk oververtegenwoordigd is, kan een model een hoge accuracy behalen door voornamelijk die klasse te voorspellen. Daarom werd eerst gecontroleerd of beide leeftijdsgroepen voldoende vertegenwoordigd waren.
 ```{r}
 ggplot(
@@ -1096,32 +1119,10 @@ ggplot(
 ```
 De verdeling tussen de leeftijdsgroepen is goed gebalanceerd, met 49 jonge volwassenen en 47 oudere volwassenen. Daarom waren geen bijkomende technieken nodig om klasse-onevenwicht te corrigeren.
 
-###STAP C: Dataset maken
-Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele (subject.ageGroup) gekend is.
-```{r}
-ml_data <- protein_filtered %>%
-  filter(
-    sample_kit_id %in%
-      baseline_samples$sample_kit_id
-  ) %>%
-  inner_join(
-    baseline_samples %>%
-      select(
-        sample_kit_id,
-        subject.ageGroup
-      ),
-    by = "sample_kit_id"
-  )
-
-dim(ml_data)
-table(ml_data$subject.ageGroup)
-```
-De machine learning dataset werd samengesteld door de baseline-metingen te koppelen aan de gefilterde proteomicsdata. De uiteindelijke dataset bevatte 96 onafhankelijke deelnemers en 1322 eiwitmetingen. De uitkomstvariabele was leeftijdsgroep (Young Adult versus Older Adult).
-
 ###STAP D: Test/Train split
 Machine learning heeft als doel voorspellingen te maken of nieuw, ongeziene data. Daarom splitsen we de dataset op in trainingsdata (80%) en testdata (20%). Daarnaast behouden we de verhouding tussen jonge en oudere volwassenen in beide datasets. 
 ```{r}
-install.packages("caret")
+#install.packages("caret")
 ```
 
 ```{r}
@@ -1269,50 +1270,44 @@ ggplot(
 Na Z-score normalisatie werden de verdelingen van de eiwitten opnieuw gevisualiseerd. De verschillen in schaal en spreiding tussen de eiwitten werden sterk gereduceerd, waardoor alle voorspellers een vergelijkbare bijdrage kunnen leveren aan het machine learning model.
 
 ###STAP F: Machine learning modellen
-Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Het eerste model, een Random Forest-classifier, maakt gebruik van alle beschikbare eiwitten en kan complexe, niet-lineaire patronen in de data detecteren. Het tweede model bestaat uit een logistische regressie gebaseerd op de 20 meest significante eiwitten uit de differentiële expressieanalyse (Part 3). Door beide modellen te vergelijken, kan worden nagegaan of een compact biomarkerpanel vergelijkbare prestaties behaalt als een model dat gebruikmaakt van het volledige proteoom.
+Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Een eerste model gebruikte de volledige eiwitset, terwijl een tweede model gebaseerd was op de 20 meest significante eiwitten uit Part 3. Hierdoor kon worden nagegaan of een compact biomarkerpanel vergelijkbare classificatieprestaties behaalde als een model dat het volledige proteoom gebruikte.
 
-Model 1: Random Forest
+#Model 1: Random Forest
 Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
 
 ```{r}
-#package laden
+sum(is.na(x_train_scaled))
+sum(is.na(x_test_scaled))
 
-
-install.packages("randomForest")
-
+colSums(is.na(x_train_scaled)) %>%
+  sort(decreasing = TRUE) %>%
+  head(20)
 ```
+```{r}
+# Eiwitten verwijderen die volledig ontbreken in de trainingset
+
+keep_cols <- colSums(is.na(x_train_scaled)) < nrow(x_train_scaled)
+
+x_train_scaled <- x_train_scaled[, keep_cols]
+x_test_scaled <- x_test_scaled[, keep_cols]
+
+sum(is.na(x_train_scaled))
+sum(is.na(x_test_scaled))
+```
+
+Model 1: Random Forest
 ```{r}
 library(randomForest)
 
-# Trainings- en testset combineren met de geschaalde eiwitten
-
 rf_train <- data.frame(
-  AgeGroup = train_data$subject.ageGroup,
+  AgeGroup = factor(train_data$subject.ageGroup),
   x_train_scaled
 )
 
 rf_test <- data.frame(
-  AgeGroup = test_data$subject.ageGroup,
+  AgeGroup = factor(test_data$subject.ageGroup),
   x_test_scaled
 )
-
-# Controle op missende waarden
-
-sum(is.na(rf_train))
-sum(is.na(rf_test))
-
-# Verwijder observaties met missende waarden
-
-rf_train <- na.omit(rf_train)
-rf_test <- na.omit(rf_test)
-
-# Controle opnieuw
-
-sum(is.na(rf_train))
-sum(is.na(rf_test))
-
-# Random Forest model trainen
-
 set.seed(123)
 
 rf_model <- randomForest(
@@ -1322,8 +1317,219 @@ rf_model <- randomForest(
   importance = TRUE
 )
 
-# Samenvatting van het model
-
 rf_model
+
 ```
-Model 2: 
+Evaluatie:
+```{r}
+rf_pred <- predict(
+  rf_model,
+  newdata = rf_test
+)
+
+library(caret)
+
+rf_cm <- confusionMatrix(
+  rf_pred,
+  rf_test$AgeGroup
+)
+
+rf_cm
+```
+Confusion matrix matrix figuur
+```{r}
+cm <- table(
+  Predicted = rf_pred,
+  Actual = rf_test$AgeGroup
+)
+
+cm_df <- as.data.frame(cm)
+
+ggplot(
+  cm_df,
+  aes(
+    x = Actual,
+    y = Predicted,
+    fill = Freq
+  )
+) +
+  geom_tile(color = "white") +
+  geom_text(
+    aes(label = Freq),
+    size = 6,
+    fontface = "bold"
+  ) +
+  scale_fill_gradient(
+    low = "#deebf7",
+    high = "#08519c"
+  ) +
+  theme_bw() +
+  labs(
+    title = "Confusion Matrix - Random Forest",
+    x = "Werkelijke leeftijdsgroep",
+    y = "Voorspelde leeftijdsgroep"
+  )
+```
+The Random Forest classifier achieved an accuracy of 83.3% on the independent test set. Sensitivity reached 100%, indicating that all older adults were correctly identified. Specificity was 66.7%, indicating that three younger adults were incorrectly classified as older adults. Overall, the model demonstrated good predictive performance despite the relatively small sample size.
+```{r}
+#install.packages("pROC")
+```
+ROC en AUC
+```{r}
+library(pROC)
+
+rf_prob <- predict(
+  rf_model,
+  newdata = rf_test,
+  type = "prob"
+)
+
+roc_rf <- roc(
+  response = rf_test$AgeGroup,
+  predictor = rf_prob[, "Older Adult"]
+)
+
+plot(
+  roc_rf,
+  col = "#2E8B57",
+  lwd = 3,
+  main = "ROC-curve Random Forest"
+)
+
+auc(roc_rf)
+```
+Het model behaalde een AUC van 0,938, wat aantoont dat het uitstekend onderscheid maakt tussen jonge en oudere volwassenen.
+Feature importance
+```{r}
+varImpPlot(
+  rf_model,
+  n.var = 20,
+  main = "Top 20 belangrijkste eiwitten"
+)
+```
+De feature importance analyse toonde aan dat EDA2R, LTBP2, GDF15 en CXCL17 tot de belangrijkste voorspellers van leeftijdsgroep behoorden. Opvallend is dat verschillende van deze eiwitten ook tot de meest significant differentieel geëxprimeerde eiwitten uit Part 3 behoorden. Dit suggereert dat de biologische signalen die geassocieerd zijn met veroudering ook een belangrijke bijdrage leveren aan de classificatie van jonge en oudere volwassenen.
+
+CONCLUSIE model 1:
+Een Random Forest-classificator die was getraind op alle beschikbare eiwitten, behaalde een nauwkeurigheid van 83,3% op de onafhankelijke testset. De sensitiviteit bedroeg 100%, wat aangeeft dat alle oudere volwassenen correct werden geclassificeerd, terwijl de specificiteit 66,7% bedroeg. Het model behaalde een AUC van 0,938, wat wijst op een uitstekend onderscheid tussen jonge en oudere volwassenen. Uit de analyse van het belang van kenmerken kwamen verschillende leeftijdsgerelateerde eiwitten naar voren, waaronder GDF15, CXCL17, EDA2R en CGA, die ook in de differentiële expressieanalyse werden geïdentificeerd.
+
+#Model 2: Top 20 biomarkerpanel
+Om te onderzoeken of een beperkt biomarkerpanel vergelijkbare voorspellende prestaties behaalt als een model gebaseerd op het volledige proteoom, werd een tweede classificatiemodel opgebouwd. Om data leakage te vermijden werd de selectie van de biomarkers uitsluitend uitgevoerd binnen de trainingset.
+
+Stap 1: Belangrijkste eiwitten selecteren binnen de trainingset
+
+De training data werden gebruikt om de meest leeftijdsgeassocieerde eiwitten te identificeren. Hierdoor werd voorkomen dat informatie uit de testset invloed had op de selectie van de voorspellers.
+```{r}
+train_long <- train_data %>%
+  pivot_longer(
+    -c(sample_kit_id, subject.ageGroup),
+    names_to = "protein",
+    values_to = "NPX"
+  )
+
+train_results <- train_long %>%
+  group_by(protein) %>%
+  summarise(
+    p_value = t.test(
+      NPX ~ subject.ageGroup
+    )$p.value,
+    .groups = "drop"
+  ) %>%
+  arrange(p_value)
+
+```
+
+Stap 2: Top 20 eiwitten selecteren
+```{r}
+top20 <- train_results %>%
+  slice(1:20) %>%
+  pull(protein)
+
+top20
+```
+Stap 3: Dataset voor model 2
+```{r}
+train_top20 <- train_data %>%
+  select(
+    subject.ageGroup,
+    all_of(top20)
+  )
+
+test_top20 <- test_data %>%
+  select(
+    subject.ageGroup,
+    all_of(top20)
+  )
+```
+
+Stap 4: logistische regressie trainen
+```{r}
+#factor van maken
+train_top20$subject.ageGroup <- factor(
+  train_top20$subject.ageGroup
+)
+
+test_top20$subject.ageGroup <- factor(
+  test_top20$subject.ageGroup
+)
+levels(train_top20$subject.ageGroup)
+
+#model
+
+log_model <- glm(
+  subject.ageGroup ~ .,
+  data = train_top20,
+  family = binomial
+)
+```
+Stap 5: voorspellingen maken
+```{r}
+prob <- predict(
+  log_model,
+  newdata = test_top20,
+  type = "response"
+)
+```
+
+Stap 6: Klassen voorspellen
+```{r}
+pred <- ifelse(
+  prob > 0.5,
+  "Older Adult",
+  "Young Adult"
+)
+
+pred <- factor(
+  pred,
+  levels = levels(test_top20$subject.ageGroup)
+)
+```
+
+Stap 7: Evalueren
+```{r}
+library(caret)
+
+log_cm <- confusionMatrix(
+  pred,
+  test_top20$subject.ageGroup
+)
+
+log_cm
+```
+Stap 8: ROC
+```{r}
+library(pROC)
+
+roc_log <- roc(
+  response = test_top20$subject.ageGroup,
+  predictor = prob
+)
+
+plot(
+  roc_log,
+  col = "#B2182B",
+  lwd = 3,
+  main = "ROC curve - Logistic Regression"
+)
+
+auc(roc_log)
+```
