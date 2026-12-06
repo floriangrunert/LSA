@@ -102,7 +102,8 @@ ggplot(
 ```
 
 
-Op basis van de plot zien we heel veel missing-value waarden boven de 75%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 75% ontbrekende waarden uitgesloten.. 
+Op basis van de plot zien we dat meerdere metadata-variabelen meer dan 75% ontbrekende waarden hebben. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden deze variabelen uitgesloten.
+
 ```{r}
 # Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden
 # Maak een opgeschoonde versie van de metadata
@@ -130,7 +131,7 @@ nrow(missing_samples)
 
 missing_samples
 ```
-Hieruit blijkt dat telkens dezelfde 10 proefpersonen verantwoordelijk zijn voor de ontbrekende bloedmetingen. Dit wijst erop dat de missing values niet willekeurig verspreid zijn over de dataset, maar een systematisch patroon vertonen. Mogelijk werden voor deze stalen geen klinische bloedanalyses uitgevoerd of waren de resultaten niet beschikbaar. Omdat voor deze stalen wel proteomicsgegevens aanwezig zijn, werden ze niet uit de dataset verwijderd. Dit kan wijzen op een vroegtijdige sterfte of vroegtijdig vertlaten van het onderzoek. 
+Hieruit blijkt dat telkens dezelfde 10 proefpersonen verantwoordelijk zijn voor de ontbrekende bloedmetingen. Dit wijst erop dat de missing values niet willekeurig verspreid zijn over de dataset, maar een systematisch patroon vertonen. Mogelijk werden voor deze stalen geen klinische bloedanalyses uitgevoerd of waren de resultaten niet beschikbaar. Omdat voor deze stalen wel proteomicsgegevens aanwezig zijn, werden ze niet uit de dataset verwijderd.
 
 2.PROTEIN-RAW
 ```{r missing-meta-globaal}
@@ -150,7 +151,7 @@ missing_proteins_raw <- protein_raw %>%
 print(missing_proteins_raw, n = 40)
 
 ```
-Missing metadata plot
+Missing proteins plot
 ```{r missing-metadata-plot}
 ggplot(
   missing_proteins_raw,
@@ -174,15 +175,20 @@ ggplot(
     y = "Aantal proteïnen"
   )
 ```
-Op basis van de plot zien we heel veel missing-value waarden boven de 80%. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden stalen met een hoog aantal ontbrekende waarden verwijderd en werden metadata-variabelen met meer dan 82% ontbrekende waarden uitgesloten.
 ```{r}
-# Verwijder metadata-variabelen met meer dan 80% ontbrekende waarden
-# Maak een opgeschoonde versie van de metadata
-missing_proteins_raw <- missing_proteins_raw %>%
-  select(where(~ mean(is.na(.)) <= 0.80))
+top18 <- missing_proteins_raw %>%
+  arrange(desc(Missing_Percentage)) %>%
+  head(18)
+
+ggplot(top18, aes(x = reorder(Variable, Missing_Percentage),
+                  y = Missing_Percentage)) +
+  geom_col(fill = "seagreen") +
+  coord_flip() +
+  labs(title = "De 18 eiwitten met de meeste ontbrekende waarden",
+       x = "Eiwit", y = "% ontbrekende waarden") +
+  theme_bw()
 ```
-
-
+Op basis van de plot zien we dat 9 eiwitten meer dan 80% ontbrekende waarden hebben, en nog eens 9 eiwitten ongeveer 18%. De twee groepen vullen elkaar exact aan (82% + 18% = 100%), wat erop wijst dat het om dezelfde assay gaat die onder een oude en een nieuwe genaam is opgeslagen. We verwijderen deze eiwitten daarom niet, maar voegen de duplicaten samen in stap C. Daardoor gaat er geen informatie verloren.
 
 ###STAP C: dubbele assays zoeken 
 In de annotatietabel controleren we of er eiwitten zijn die via de variabele same_assay_as aan dezelfde Olink-assay gekoppeld zijn. Dergelijke eiwitten vertegenwoordigen hetzelfde onderliggende meetsignaal en kunnen leiden tot redundante informatie in de dataset.
@@ -330,9 +336,9 @@ data_clean <- data_clean %>%
 summary(data_clean$am.bmi)
 summary(data_clean$am.weight)
 ```
----
-STEP F: NOOD AAN TRANSFORMATIE EVALUEREN?
----
+
+###STEP F: NOOD AAN TRANSFORMATIE EVALUEREN?
+
 Vooraleer verdere multivariate analyses uit te voeren, werd onderzocht of een bijkomende transformatie van de eiwitexpressiewaarden noodzakelijk was. Olink NPX-waarden worden standaard gerapporteerd op een log2-schaal. Om dit na te gaan, werden de verdelingen van een willekeurige selectie eiwitten gevisualiseerd.
 ```{r}
 set.seed(123)
@@ -393,48 +399,7 @@ Hoewel enkele potentiële outliers werden geïdentificeerd met de IQR-regel, wer
 
 ###STEP H: Principal Component Analysis (PCA) en batch-effect analyse
 
-
 Om de globale structuur van de dataset te onderzoeken, werd een Principal Component Analysis (PCA) uitgevoerd. PCA laat toe om na te gaan of samples spontaan clusteren op basis van biologische kenmerken (zoals leeftijdsgroep en CMV-status) of technische factoren (zoals Olink batch of plate ID).
-```{r}
-#Eerst werden de metadata en de gefilterde proteomicsdata op elkaar afgestemd zodat beide datasets dezelfde stalen bevatten en in dezelfde volgorde staan.
-# Metadata afstemmen op proteomicsdata
-meta_aligned <- sample_data %>%
-  filter(sample_kit_id %in% protein_filtered$sample_kit_id) %>%
-  arrange(match(sample_kit_id,
-                protein_filtered$sample_kit_id))
-
-# Eiwitmatrix
-protein_matrix <- protein_filtered %>%
-  select(-sample_kit_id)
-
-# Enkel complete cases gebruiken voor PCA -> enkel stalen zonder ontbrekende eiwitmetingen opgenomen in de PCA-analyse
-complete_idx <- complete.cases(protein_matrix)
-
-protein_matrix_pca <- protein_matrix[complete_idx, ]
-metadata_pca <- meta_aligned[complete_idx, ]
-
-# PCA uitvoeren
-pca <- prcomp(
-  protein_matrix_pca,
-  center = TRUE,
-  scale. = TRUE
-)
-# Percentage verklaarde variantie berekenen
-var_exp <- (pca$sdev^2 / sum(pca$sdev^2)) * 100
-
-pc1_label <- paste0(
-  "PC1 (",
-  round(var_exp[1], 1),
-  "%)"
-)
-
-pc2_label <- paste0(
-  "PC2 (",
-  round(var_exp[2], 1),
-  "%)"
-)
-```
-
 
 PCA OP BATCH EFFECT
 ```{r}
@@ -496,7 +461,7 @@ plot_pca <- function(p, titel) {
 plot_pca(pca_voor, "PCA volgens Olink batch (voor correctie)")
 plot_pca(pca_na,   "PCA volgens Olink batch (na correctie)")
 ```
-De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata. Na correctie van de de batches beter geordend zodat betere analyse uitgeoverd kan worden.
+De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata. Na correctie zijn de batches beter gemengd, wat bevestigt dat een deel van de variatie technisch is.
 
 PCA LEEFTIJD
 ````{r}
@@ -519,7 +484,7 @@ De leeftijdsgroepen vertonen aanzienlijke overlap. Hoewel een lichte tendens zic
 
 
 CONCLUSIE PCA:
-De PCA suggereerde een beperkte invloed van batch op de totale proteoomvariatie. Daarom werd batch niet vooraf uit de dataset verwijderd. Indien relevant voor de onderzoeksvraag, kan batch later worden opgenomen als covariaat in statistische modellen. Leeftijd lijkt een beperkte invloed te hebben op het proteoomprofiel..
+De PCA toont dat de stalen deels per batch clusteren, wat wijst op een technisch batch-effect. Na correctie met removeBatchEffect zijn de batches beter gemengd. Deze gecorrigeerde data gebruiken we enkel om te visualiseren. In de statistische modellen (Part 2 en 3) werken we met de oorspronkelijke data en nemen we batch op als covariaat, zodat het leeftijdseffect wordt geschat bij gelijke batch.
 
 
 ###STAP I: Controle voor verdere analyse
@@ -527,10 +492,17 @@ De PCA suggereerde een beperkte invloed van batch op de totale proteoomvariatie.
 Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate assays werden samengevoegd, eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd en potentiële technische batch-effecten werden geëvalueerd via PCA. De distributie van de NPX-waarden bevestigde dat geen bijkomende log-transformatie nodig was
 
 ```{r}
-cat("Aantal stalen:", nrow(protein_filtered), "\n")
-cat("Aantal eiwitten:", ncol(protein_filtered)-1, "\n")
+protein_values <- select(protein_filtered, -sample_kit_id)
+
+cat("Aantal stalen:", nrow(protein_values), "\n")
+cat("Aantal eiwitten:", ncol(protein_values), "\n")
+cat("Aantal ontbrekende waarden:", sum(is.na(protein_values)), "\n")
+cat("Percentage ontbrekend:", round(mean(is.na(protein_values)) * 100, 2), "%\n")
 ```
-Na kwaliteitscontrole en filtering bleven 867 stalen en 1322 eiwitten beschikbaar voor verdere analyses. De resterende missingness was beperkt (0,21%) en de dataset werd geschikt geacht voor downstream analyses.
+Na kwaliteitscontrole en filtering bleven 867 stalen en 1322 eiwitten over voor verdere analyses. Er ontbreekt nog 0,21% van de waarden, dus de dataset is klaar voor downstream-analyses.
+
+CONCLUSIE: 
+Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate assays werden samengevoegd, eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd en technische batch-effecten werden geëvalueerd via PCA. De distributie van de NPX-waarden bevestigde dat geen bijkomende log-transformatie nodig was. Batch wordt in de latere modellen als covariaat opgenomen.
 
 ## Part 2
 
@@ -893,7 +865,7 @@ for(prot in tested_proteins){
 head(regression_results)
 ```
 
-###STAP D: MULTIPLE TESTING CORRECTIE
+### STAP D: MULTIPLE TESTING CORRECTIE
 Bij het gelijktijdig uitvoeren van meer dan 1.300 onafhankelijke hypothesetesten zou een standaard significantiedrempel van $\alpha = 0.05$ leiden tot tientallen fout-positieve bevindingen (Type I fouten) door puur toeval. 
 
 Om dit te voorkomen passen we de Benjamini-Hochberg (BH) procedure toe op de p-waarden van de leeftijds-coëfficiënt. Hiermee beheersen we de False Discovery Rate (FDR), wat betekent dat het verwachte aandeel valse ontdekkingen onder de significante resultaten onder de 5% blijft.
@@ -912,7 +884,7 @@ head(regression_results)
 #Hoeveel significante eiwitten
 sum(regression_results$p_adj < 0.05)
 ```
-###STAP E: ASSUMPTIES CHECKEN
+### STAP E: ASSUMPTIES CHECKEN
 De assumpties van lineaire regressie werden nagegaan aan de hand van residuplots en QQ-plots voor een representatief model.
 Om dit na te gaan kiezen we 1 representatief eiwit (we kiezen GDF15 wat voor part 2 werd gebruikt).
 ```{r}
@@ -952,10 +924,24 @@ plot(
   fit_gdf15,
   which = 2
 )
-```
-De residuals-versus-fitted plot vertoonde geen duidelijk systematisch patroon. Dit suggereert dat de assumpties van lineariteit en homoscedasticiteit redelijk goed voldaan zijn.
 
-De QQ-plot toonde een redelijke overeenkomst tussen de residuen en een theoretische normaalverdeling. Enkel in de uiterste staarten waren beperkte afwijkingen zichtbaar, wat verwacht kan worden bij biologische data.
+#summary
+summary(fit_gdf15)
+
+summary(fit_gdf15)$coefficients["subject.ageGroupYoung Adult", ]
+
+```
+De aannames van het lineaire model werden gecontroleerd voor GDF15 als representatief eiwit. De residuals-versus-fitted plot vertoonde geen duidelijk systematisch patroon, wat wijst op een redelijk constante spreiding van de residuen. Omdat alle voorspellers categorisch zijn, is lineariteit hier geen probleem. De QQ-plot toonde een goede overeenkomst in het middenstuk, maar enkele waarnemingen (rijen 36, 65 en 85) lagen aan de bovenkant duidelijk boven de lijn, wat wijst op een lichte rechtse scheefheid.
+
+```{r}
+fit_zonder <- lm(formula(fit_gdf15), data = gdf15_data[-c(36, 65,85), ])
+summary(fit_zonder)
+summary(fit_zonder)$coefficients["subject.ageGroupYoung Adult", ]
+
+```
+Om na te gaan of deze drie waarnemingen de resultaten beïnvloeden, werd het model opnieuw gefit zonder deze personen. Het leeftijdseffect bleef vrijwel ongewijzigd: ouderen hadden gemiddeld 0,65 NPX meer GDF15 in het volledige model en 0,70 NPX meer zonder de drie waarnemingen (p < 0,001 in beide modellen), dus de conclusie is robuust. We behielden de waarnemingen in de hoofdanalyse, omdat ze echte biologische variatie kunnen weerspiegelen.
+
+Beperking: de aannames werden enkel voor GDF15 gecontroleerd en niet voor elk van de 1322 eiwitten afzonderlijk. Omdat de data log2-getransformeerd zijn en lineaire regressie bij n ≈ 96 vrij robuust is, verwachten we dat dit de resultaten weinig beïnvloedt.
 
 ###STAP F: VISUALISATIE
 ```{r}
@@ -1267,10 +1253,10 @@ ggplot(
     y = "Gestandaardiseerde waarde"
   )
 ```
-Na Z-score normalisatie werden de verdelingen van de eiwitten opnieuw gevisualiseerd. De verschillen in schaal en spreiding tussen de eiwitten werden sterk gereduceerd, waardoor alle voorspellers een vergelijkbare bijdrage kunnen leveren aan het machine learning model.
+Na Z-score normalisatie werden de verdelingen van de eiwitten opnieuw gevisualiseerd.  We schaalden de eiwitten als standaard voorbereiding. Voor het random forest en voor een ongestrafte logistische regressie verandert dit de voorspellingen niet, maar het is wel nodig bij schaalgevoelige modellen.
 
 ###STAP F: Machine learning modellen
-Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Een eerste model gebruikte de volledige eiwitset, terwijl een tweede model gebaseerd was op de 20 meest significante eiwitten uit Part 3. Hierdoor kon worden nagegaan of een compact biomarkerpanel vergelijkbare classificatieprestaties behaalde als een model dat het volledige proteoom gebruikte.
+Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Een eerste model gebruikte de volledige eiwitset (1316 eiwitten), terwijl een tweede model gebaseerd was op de 10 meest leeftijdsgeassocieerde eiwitten, geselecteerd binnen de trainingsset. Hierdoor kon worden nagegaan of een compact biomarkerpanel vergelijkbare classificatieprestaties behaalde als een model dat het volledige proteoom gebruikte.
 
 #Model 1: Random Forest
 Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
@@ -1331,7 +1317,8 @@ library(caret)
 
 rf_cm <- confusionMatrix(
   rf_pred,
-  rf_test$AgeGroup
+  rf_test$AgeGroup,
+  positive = "Older Adult"
 )
 
 rf_cm
@@ -1407,17 +1394,17 @@ varImpPlot(
   main = "Top 20 belangrijkste eiwitten"
 )
 ```
-De feature importance analyse toonde aan dat EDA2R, LTBP2, GDF15 en CXCL17 tot de belangrijkste voorspellers van leeftijdsgroep behoorden. Opvallend is dat verschillende van deze eiwitten ook tot de meest significant differentieel geëxprimeerde eiwitten uit Part 3 behoorden. Dit suggereert dat de biologische signalen die geassocieerd zijn met veroudering ook een belangrijke bijdrage leveren aan de classificatie van jonge en oudere volwassenen.
+De feature importance analyse toonde aan dat EDA2R, LTBP2, en CXCL17 tot de belangrijkste voorspellers van leeftijdsgroep behoorden. Opvallend is dat verschillende van deze eiwitten ook tot de meest significant differentieel geëxprimeerde eiwitten uit Part 3 behoorden. Dit suggereert dat de biologische signalen die geassocieerd zijn met veroudering ook een belangrijke bijdrage leveren aan de classificatie van jonge en oudere volwassenen.
 
 CONCLUSIE model 1:
-Een Random Forest-classificator die was getraind op alle beschikbare eiwitten, behaalde een nauwkeurigheid van 83,3% op de onafhankelijke testset. De sensitiviteit bedroeg 100%, wat aangeeft dat alle oudere volwassenen correct werden geclassificeerd, terwijl de specificiteit 66,7% bedroeg. Het model behaalde een AUC van 0,938, wat wijst op een uitstekend onderscheid tussen jonge en oudere volwassenen. Uit de analyse van het belang van kenmerken kwamen verschillende leeftijdsgerelateerde eiwitten naar voren, waaronder GDF15, CXCL17, EDA2R en CGA, die ook in de differentiële expressieanalyse werden geïdentificeerd.
+Een Random Forest-classificator die was getraind op alle beschikbare eiwitten, behaalde een nauwkeurigheid van 83,3% op de onafhankelijke testset. De sensitiviteit bedroeg 100%, wat aangeeft dat alle oudere volwassenen correct werden geclassificeerd, terwijl de specificiteit 66,7% bedroeg. Het model behaalde een AUC van 0,938, wat wijst op een uitstekend onderscheid tussen jonge en oudere volwassenen. Uit de analyse van het belang van kenmerken kwamen verschillende leeftijdsgerelateerde eiwitten naar voren, waaronder CXCL17, EDA2R en LTBP2, die ook in de differentiële expressieanalyse werden geïdentificeerd.
 
-#Model 2: Top 20 biomarkerpanel
+#Model 2: Top 10 biomarkerpanel
 Om te onderzoeken of een beperkt biomarkerpanel vergelijkbare voorspellende prestaties behaalt als een model gebaseerd op het volledige proteoom, werd een tweede classificatiemodel opgebouwd. Om data leakage te vermijden werd de selectie van de biomarkers uitsluitend uitgevoerd binnen de trainingset.
 
 Stap 1: Belangrijkste eiwitten selecteren binnen de trainingset
 
-De training data werden gebruikt om de meest leeftijdsgeassocieerde eiwitten te identificeren. Hierdoor werd voorkomen dat informatie uit de testset invloed had op de selectie van de voorspellers.
+Per eiwit voeren we een t-test uit tussen jong en oud, enkel op de trainingsdata. Een lage p-waarde betekent dat het eiwit sterk verschilt tussen de groepen. Dit is een eenvoudige screening, zonder covariaten, bedoeld om kandidaten te kiezen.
 ```{r}
 train_long <- train_data %>%
   pivot_longer(
@@ -1438,54 +1425,69 @@ train_results <- train_long %>%
 
 ```
 
-Stap 2: Top 20 eiwitten selecteren
+Stap 2: Top 10 eiwitten selecteren
+
+We houden de 10 eiwitten met de laagste p-waarden. We kozen 10 en niet 20 omdat een gewone logistische regressie met veel voorspellers op slechts 78 personen instabiel kan worden (separatie).
 ```{r}
-top20 <- train_results %>%
-  slice(1:20) %>%
+top10 <- train_results %>%
+  slice(1:10) %>%
   pull(protein)
 
-top20
+top10
 ```
 Stap 3: Dataset voor model 2
+
+We maken een train- en testset met enkel de leeftijdsgroep en de 10 gekozen eiwitten. Dezelfde 10 eiwitten worden in beide sets gebruikt.
 ```{r}
-train_top20 <- train_data %>%
+train_top10 <- train_data %>%
   select(
     subject.ageGroup,
-    all_of(top20)
+    all_of(top10)
   )
 
-test_top20 <- test_data %>%
+test_top10 <- test_data %>%
   select(
     subject.ageGroup,
-    all_of(top20)
+    all_of(top10)
   )
 ```
 
 Stap 4: logistische regressie trainen
+
 ```{r}
 #factor van maken
-train_top20$subject.ageGroup <- factor(
-  train_top20$subject.ageGroup
+train_top10$subject.ageGroup <- factor(
+  train_top10$subject.ageGroup
 )
 
-test_top20$subject.ageGroup <- factor(
-  test_top20$subject.ageGroup
+test_top10$subject.ageGroup <- factor(
+  test_top10$subject.ageGroup
 )
-levels(train_top20$subject.ageGroup)
+levels(train_top10$subject.ageGroup)
 
 #model
 
 log_model <- glm(
   subject.ageGroup ~ .,
-  data = train_top20,
+  data = train_top10,
   family = binomial
 )
 ```
+Convergentiecontrole
+```{r}
+nobs(log_model)                # moet 78 zijn
+log_model$converged            # TRUE = het model is geconvergeerd
+range(fitted(log_model))       # kansen vlak bij 0 of 1 wijzen op separatie
+```
+Het model met 10 eiwitten is niet geconvergeerd en de voorspelde kansen liggen tegen 0 en 1 aan (2,2×10⁻¹⁶ tot 1). Dat wijst op (quasi-)volledige separatie: jong en oud zijn met deze eiwitten in de trainingsdata perfect te scheiden. De coëfficiënten en p-waarden van dit model zijn daardoor onbetrouwbaar, en we gebruiken het enkel om te voorspellen. De perfecte score op de testset (18 personen) moet voorzichtig geïnterpreteerd worden en bevestigt vooral dat de groepen goed scheidbaar zijn met deze eiwitten.
+
 Stap 5: voorspellingen maken
+
+Voor elke testpersoon berekent het model de kans dat die persoon jong is. 
 ```{r}
 prob <- predict(
   log_model,
-  newdata = test_top20,
+  newdata = test_top10,
   type = "response"
 )
 ```
@@ -1494,33 +1496,55 @@ Stap 6: Klassen voorspellen
 ```{r}
 pred <- ifelse(
   prob > 0.5,
-  "Older Adult",
-  "Young Adult"
+  "Young Adult",
+  "Older Adult"
 )
 
 pred <- factor(
   pred,
-  levels = levels(test_top20$subject.ageGroup)
+  levels = levels(test_top10$subject.ageGroup)
 )
 ```
 
 Stap 7: Evalueren
+
+De confusion matrix vergelijkt de voorspelde met de werkelijke klasse. De diagonaal toont de juiste voorspellingen. Accuracy is het aandeel juiste voorspellingen, sensitiviteit het aandeel ouderen dat als oud herkend wordt, specificiteit het aandeel jongeren dat als jong herkend wordt.
 ```{r}
 library(caret)
 
 log_cm <- confusionMatrix(
   pred,
-  test_top20$subject.ageGroup
+  test_top10$subject.ageGroup,
+  positive = "Older Adult"
 )
 
 log_cm
 ```
+```{r}
+library(ggplot2)
+
+plot_cm <- function(cm, titel) {
+  df <- as.data.frame(cm$table)
+  ggplot(df, aes(x = Reference, y = Prediction, fill = Freq)) +
+    geom_tile(colour = "white") +
+    geom_text(aes(label = Freq), size = 8) +
+    scale_fill_gradient(low = "white", high = "#2E8B57") +
+    labs(title = titel, x = "Werkelijke klasse", y = "Voorspelde klasse") +
+    theme_bw() +
+    theme(legend.position = "none")
+}
+
+plot_cm(log_cm, "Confusion matrix: logistische regressie (top 10)")
+```
+
+
 Stap 8: ROC
+De ROC-curve zet sensitiviteit uit tegenover 1 − specificiteit voor alle mogelijke drempels. De AUC is de kans dat een willekeurige jongere een hogere jong-kans krijgt dan een willekeurige oudere. AUC = 1 betekent perfecte scheiding, 0,5 betekent gokken.
 ```{r}
 library(pROC)
 
 roc_log <- roc(
-  response = test_top20$subject.ageGroup,
+  response = test_top10$subject.ageGroup,
   predictor = prob
 )
 
@@ -1533,3 +1557,10 @@ plot(
 
 auc(roc_log)
 ```
+CONCLUSIE
+Het logistische regressiemodel met de 10 belangrijkste eiwitten (geselecteerd binnen de trainingsset) classificeerde alle 18 testpersonen correct, tegenover 15 van de 18 voor het random forest met alle eiwitten. Een klein panel van eiwitten volstaat dus om de leeftijdsgroep te voorspellen. Omdat de testset slechts 18 personen bevat en de betrouwbaarheidsintervallen van beide modellen overlappen, kunnen we niet besluiten dat het panel beter presteert dan het random forest. Beide modellen gebruiken dezelfde 96 personen en dezelfde split, dus het verschil is klein ten opzichte van de onzekerheid.
+
+Maar omdat het logistische model niet convergeerde, beschouwen we het random forest als hoofdresultaat en het panel als verkennende aanvulling.
+
+BEPERKINGEN
+Kleine steekproef (96 personen) en een testset van slechts 18 personen; één enkele split; twee uitersten (jong versus oud) zonder middengroep; batch hangt deels samen met leeftijdsgroep zonder dat de ML-data batch-gecorrigeerd zijn; geen externe validatie. Herhaalde cross-validatie en validatie in een onafhankelijk cohort zouden de resultaten betrouwbaarder maken.
