@@ -1082,6 +1082,10 @@ ml_data <- protein_filtered %>%
 
 dim(ml_data)
 table(ml_data$subject.ageGroup)
+
+colSums(is.na(ml_data)) %>% ## aantal missende waarden per proteïn
+  sort(decreasing = TRUE) %>%
+  head(20)
 ```
 De machine learning dataset werd samengesteld door de baseline-metingen te koppelen aan de gefilterde proteomicsdata. De uiteindelijke dataset bevatte 96 onafhankelijke deelnemers en 1322 eiwitmetingen. De uitkomstvariabele was leeftijdsgroep (Young Adult versus Older Adult).
 
@@ -1147,6 +1151,14 @@ dim(test_data)
 table(train_data$subject.ageGroup)
 
 table(test_data$subject.ageGroup)
+
+prop.table(
+ table(train_data$subject.ageGroup)
+)
+
+prop.table( 
+ table(test_data$subject.ageGroup)   ##aatonen 50%/50%
+)
 ```
 De machine learning dataset werd opgesplitst in een trainingset (N = 78) en een onafhankelijke testset (N = 18). Door gebruik te maken van stratificatie bleef de verdeling tussen jonge en oudere volwassenen behouden. De trainingset bevatte 40 jonge en 38 oudere volwassenen, terwijl de testset exact gebalanceerd was met 9 jonge en 9 oudere volwassenen.
 
@@ -1282,6 +1294,7 @@ sum(is.na(x_test_scaled))
 colSums(is.na(x_train_scaled)) %>%
   sort(decreasing = TRUE) %>%
   head(20)
+
 ```
 ```{r}
 # Eiwitten verwijderen die volledig ontbreken in de trainingset
@@ -1318,6 +1331,16 @@ rf_model <- randomForest(
 )
 
 rf_model
+
+train_pred <- predict(
+  rf_model,
+  newdata = rf_train
+)
+
+confusionMatrix(
+  train_pred,
+  rf_train$AgeGroup
+)
 
 ```
 Evaluatie:
@@ -1369,10 +1392,12 @@ ggplot(
     x = "Werkelijke leeftijdsgroep",
     y = "Voorspelde leeftijdsgroep"
   )
+rf_cm$byClass["F1"]
 ```
 The Random Forest classifier achieved an accuracy of 83.3% on the independent test set. Sensitivity reached 100%, indicating that all older adults were correctly identified. Specificity was 66.7%, indicating that three younger adults were incorrectly classified as older adults. Overall, the model demonstrated good predictive performance despite the relatively small sample size.
 ```{r}
-#install.packages("pROC")
+#options(download.file.method = "libcurl")
+#install.packages("pROC", repos = "https://cloud.r-project.org", dependencies = TRUE)
 ```
 ROC en AUC
 ```{r}
@@ -1397,6 +1422,7 @@ plot(
 )
 
 auc(roc_rf)
+ci.auc(roc_rf) ##95%BI
 ```
 Het model behaalde een AUC van 0,938, wat aantoont dat het uitstekend onderscheid maakt tussen jonge en oudere volwassenen.
 Feature importance
@@ -1406,8 +1432,74 @@ varImpPlot(
   n.var = 20,
   main = "Top 20 belangrijkste eiwitten"
 )
+
+importance_df <- data.frame(
+ Protein = rownames(
+   importance(rf_model)
+ ),
+ Importance =
+   importance(rf_model)[,
+   "MeanDecreaseGini"]
+)
+
+importance_df %>%
+ arrange(
+  desc(Importance)
+ ) %>%
+ head(20)
 ```
 De feature importance analyse toonde aan dat EDA2R, LTBP2, GDF15 en CXCL17 tot de belangrijkste voorspellers van leeftijdsgroep behoorden. Opvallend is dat verschillende van deze eiwitten ook tot de meest significant differentieel geëxprimeerde eiwitten uit Part 3 behoorden. Dit suggereert dat de biologische signalen die geassocieerd zijn met veroudering ook een belangrijke bijdrage leveren aan de classificatie van jonge en oudere volwassenen.
+
+
+PCA van trainingsset 
+````{r}
+pca_ml <- prcomp(
+ x_train_scaled
+)
+
+
+library(ggplot2)
+
+pca_df <- data.frame(
+ PC1 = pca_ml$x[,1],
+ PC2 = pca_ml$x[,2],
+ AgeGroup =
+   train_data$subject.ageGroup
+)
+
+ggplot(
+ pca_df,
+ aes(
+  PC1,
+  PC2,
+  colour = AgeGroup
+ )
+)+
+geom_point(size=3)+
+theme_bw()
+````
+
+cross validation  
+````{r}
+library(caret)
+
+ctrl <- trainControl(
+ method = "cv",
+ number = 5
+)
+
+rf_cv <- train(
+ x = x_train_scaled,
+ y = factor(
+   train_data$
+   subject.ageGroup
+ ),
+ method = "rf",
+ trControl = ctrl
+)
+
+rf_cv
+````
 
 CONCLUSIE model 1:
 Een Random Forest-classificator die was getraind op alle beschikbare eiwitten, behaalde een nauwkeurigheid van 83,3% op de onafhankelijke testset. De sensitiviteit bedroeg 100%, wat aangeeft dat alle oudere volwassenen correct werden geclassificeerd, terwijl de specificiteit 66,7% bedroeg. Het model behaalde een AUC van 0,938, wat wijst op een uitstekend onderscheid tussen jonge en oudere volwassenen. Uit de analyse van het belang van kenmerken kwamen verschillende leeftijdsgerelateerde eiwitten naar voren, waaronder GDF15, CXCL17, EDA2R en CGA, die ook in de differentiële expressieanalyse werden geïdentificeerd.
@@ -1517,6 +1609,7 @@ log_cm
 ```
 Stap 8: ROC
 ```{r}
+install.packages("pROC")
 library(pROC)
 
 roc_log <- roc(
