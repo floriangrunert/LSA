@@ -507,20 +507,20 @@ Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate as
 ## Part 2
 
 **Onderzoeksvraag:**  
-"Stijgt de plasma-expressie van het verouderingseiwit GDF15 significant met de leeftijd van gezonde volwassenen op baseline, wanneer gecontroleerd wordt voor CMV-serostatus en biologisch geslacht?"
+"Stijgt de plasma-expressie van het verouderingseiwit CGA significant met de leeftijd van gezonde volwassenen op baseline, wanneer gecontroleerd wordt voor CMV-serostatus en biologisch geslacht?"
 
 **Hypothese:**
-- **H0:** Op baseline is er geen statistisch significant verband tussen leeftijd en de plasma-expressie van GDF15 ($\beta_{\text{leeftijd}} = 0$), gecorrigeerd voor CMV-serostatus en biologisch geslacht.
-- **H1:** Op baseline stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta_{\text{leeftijd}} > 0$), onafhankelijk van CMV-serostatus en biologisch geslacht.
+- **H0:** Op baseline is er geen statistisch significant verband tussen leeftijd en de plasma-expressie van CGA (Beta = 0), gecorrigeerd voor CMV-serostatus en biologisch geslacht.
+- **H1:** Op baseline stijgt de plasma-expressie van GDF15 significant met de leeftijd (Beta > 0), onafhankelijk van CMV-serostatus en biologisch geslacht.
 
 **Variabelen:**
-- **Outcome (afhankelijke variabele):** `GDF15` (continue NPX-waarde op $\log_2$-schaal uit `protein_clean`).
-- **Hoofdpredictor:** `sample.subjectAgeAtDraw` (continue leeftijd in jaren op het moment van bloedafname).
-- **Covariaten (confounders):** `cmv_status` (categorisch: Negative vs. Positive) en `subject.biologicalSex` (categorisch: Female vs. Male).
-- **Onafhankelijke eenheid:** Eén baseline-meting (vroegste pre-vaccinatie sample) per unieke donor (`subject.subjectGuid`, $n = 95$).
+- **Outcome (afhankelijke variabele):** `GDF15` (continue NPX-waarde op log2-schaal uit `protein_clean`).
+- **Hoofdpredictor:** Age Group (categorisch)
+- **Covariaten (confounders):** `cmv_status` (categorisch: Negative vs. Positive), `subject.biologicalSex` (categorisch: Female vs. Male) en batch effect (categorisch))
+- **Onafhankelijke eenheid:** Eén baseline-meting (vroegste pre-vaccinatie sample) per unieke donor (`subject.subjectGuid`,n = 96).
 
 **Statistisch model:**  
-$$\text{GDF15 (NPX)} = \beta_0 + \beta_1 \cdot \text{Leeftijd} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Geslacht} + \varepsilon$$
+$$\text{CGA (NPX)} = \beta_0 + \beta_1 \cdot \text{Leeftijdsgroep} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Geslacht}+ \beta_4 \cdot \text{Batch} + \varepsilon$$
 
 
 
@@ -534,10 +534,16 @@ library(patchwork)
 
 # STAP 1: Koppelen data en df_baseline aanmaken --> 1 sample per patient
 ```{r}
+# STAP 1: Koppelen data en df_baseline aanmaken --> 1 baseline sample per patiënt 
+
 chosen_protein <- "CGA"
 
+baseline_samples_p2 <- data_clean %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
 df_baseline <- inner_join(
-  data_clean %>%
+  baseline_samples_p2 %>%
     select(
       sample_kit_id,
       donor_id  = `subject.subjectGuid`,
@@ -545,8 +551,7 @@ df_baseline <- inner_join(
       age_num   = `sample.subjectAgeAtDraw`,
       cmv       = `cmv_status`,
       sex       = `subject.biologicalSex`,
-      batch     = `olink_batch_id`,
-      any_of(c("sample.visitName", "sample.daysSinceFirstVisit"))
+      batch     = `olink_batch_id`
     ),
   protein_clean %>%
     select(
@@ -555,14 +560,6 @@ df_baseline <- inner_join(
     ),
   by = "sample_kit_id"
 ) %>%
-  { if ("sample.visitName" %in% colnames(.) &&
-        any(grepl("pre|baseline|day\\s*0|v0", .$sample.visitName, ignore.case = TRUE), na.rm = TRUE)) {
-    filter(., grepl("pre|baseline|day\\s*0|v0", sample.visitName, ignore.case = TRUE))
-  } else {
-    .
-  } } %>%
-  arrange(donor_id, age_num) %>%
-  distinct(donor_id, .keep_all = TRUE) %>%
   mutate(
     protein_npx = as.numeric(protein_npx),
     age_group   = factor(age_group),
@@ -572,6 +569,8 @@ df_baseline <- inner_join(
     batch       = factor(batch)
   ) %>%
   drop_na(protein_npx, age_group, cmv, sex, batch)
+
+
 ```
 
 # STAP 2: Multivariabel lineair regressiemodel fitten
@@ -592,17 +591,17 @@ model_no_age <- lm(protein_npx ~ batch + cmv + sex, data = df_baseline)
 cat("\n--- ANOVA: Toegevoegde waarde van age_group ---\n")
 print(anova(model_no_age, model_part2))
 ```
-(Intercept) (0,915): Dit is de gemiddelde beginwaarde van het eiwit voor de "standaardgroep" in je model: een jonge vrouw, CMV-negatief, gemeten in de eerste batch.
+(Intercept) (0,915): Dit is de gemiddelde beginwaarde van he
 
-age_groupOlder Adult (+1,649, $p = 1{,}26 \times 10^{-12}$): Oudere volwassenen hebben gemiddeld 1,65 eenheden meer CGA dan jonge volwassenen. Omdat de data op een $\log_2$-schaal staat, betekent +1,65 dat de hoeveelheid eiwit bij ouderen ruim 3 keer zo hoog is (fold_change_est = 3.14). De drie sterretjes (***) en de extreem lage $p$-waarde geven aan dat dit absoluut geen toeval is.
+Algemene modelpassing: Het model verklaart 59,9% van de variantie in plasma-CGA (Adjusted R^2 = 0,599, R^2 = 0,624, F(6,89) = 24,65, model p<2,2 * 10^-16).
 
-sexMale (-1,228, $p = 1{,}88 \times 10^{-9}$): Mannen hebben gemiddeld 1,23 eenheden minder CGA dan vrouwen (ongeveer 57% lager, fold_change_est = 0.427). Ook dit verschil is heel sterk en statistisch significant (***).
+Leeftijdsgroep (age_groupOlder Adult vs. Young Adult): Oudere volwassenen hebben gemiddeld +1,65 log2 NPX meer CGA (95%-BI: 1,25; 2,04]; t=8,31; p=1,00 X 10^-12). Omgerekend is dat een 3,14-voudige stijging (2^1,649 = 3,14), onafhankelijk van batch, CMV en geslacht. Ook de geneste ANOVA bevestigt dat age_group significant verklaarde variantie toevoegt (F(1, 89) = 69,06, p = 1,00 X 10^-12).   
 
-cmvPositive (+0,207, $p = 0{,}254$): Of iemand het CMV-virus bij zich draagt maakt voor CGA geen verschil. De $p$-waarde is groter dan 0,05 (en in de tweede tabel loopt het 95%-betrouwbaarheidsinterval van -0,151 tot +0,566, dus nul zit ertussen).
+Biologisch geslacht (sexMale vs. Female): Mannen hebben gemiddeld -1,21 log2 NPX minder CGA dan vrouwen (95%-BI: [-1,58; -0,85], p = 3,06 X 10^-9; 0,43-voudig, oftewel ca. 57% lager).
 
-batch20211036, batch20211037 en batch20212223: Dit zijn technische meetrondes in het lab. De eerste twee wijken niet af van de eerste batch (referentie), maar batch20212223 zit er gemiddeld 1,24 eenheden onder ($p = 0{,}0076$). Dat bewijst dat het heel slim was om batch in je model op te nemen: je model filtert die lab-afwijking er nu netjes uit.
+CMV-status (cmvPositive vs. Negative): Geen significant hoofdeffect (beta = +0,24 log_2 NPX, 95%-BI: [-0,12; 0,59], p = 0,188; 1,18-voudig).
 
-
+Batch-effecten (batch t.o.v. referentie 20201752): batch20211036 (beta = +0,13, p = 0,584) en batch20211037 (beta = -0,01, p = 0,967) wijken niet af, maar batch20212223 ligt significant lager (beta = -1,29 X log2 NPX, 95%-BI: [-2,11; -0,47], p = 0,00244; 0,41-voudig). Door de scheve verdeling van leeftijdsgroepen over de batches (bv. 32 jong vs. 10 oud in 20201752) was correctie voor batch noodzakelijk.
 # STAP 3: Modelaannames en gevoeligheidsanalyses
 ```{r}
 # 3A. Multicollineariteit checken (VIF / GVIF^(1/(2*Df)) moet < 5 zijn)
@@ -633,26 +632,29 @@ print(table(Batch = df_baseline$batch, AgeGroup = df_baseline$age_group))
 ## Analyses
 
 1. Multicollineariteit (VIF):Geen overlap tussen voorspellers
-Alle GVIF^(1/(2*Df))-waarden liggen vlak bij 1,0 (1,02 tot 1,13), ver onder de kritische grens van 2 of 5.age_group, batch, cmv en sex geven elk onafhankelijke informatie; je schatting van het leeftijdseffect wordt dus niet vertekend door onderlinge afhankelijkheid tussen de variabelen.
+Alle GVIF^(1/(2*Df))-waarden liggen vlak bij 1,0 (1,02 tot 1,13), ver onder de kritische grens van 2. age_group, batch, cmv en sex geven elk onafhankelijke informatie; je schatting van het leeftijdseffect wordt dus niet vertekend door onderlinge afhankelijkheid tussen de variabelen.
 
-2. Gevoeligheidsanalyse (age_group * cmv interactie):Leeftijdseffect is gelijk bij CMV+ en CMV-
-Het toevoegen van de interactieterm age_groupOlder Adult:cmv-Positive levert vrijwel geen verbetering op ($\beta = +0{,}060$, $F(1, 87) = 0{,}0268$, $p = 0{,}8704$; RSS zakt nauwelijks van 64,584 naar 64,564).De leeftijdsgerelateerde stijging van CGA is even sterk bij CMV-positieve als bij CMV-negatieve donoren. Je oorspronkelijke hoofdmodel zonder interactie is dus voldoende en zuiniger.
+2. Gevoeligheidsanalyse (geneste ANOVA age_group * cmv interactie)
+
+De geneste ANOVA tussen het additieve model en het interactiemodel is niet significant (Delta RSS = 0,076, F(1, 88) = 0,102, p = 0,750; beta(interactie) = +0,116, p = 0,750$). De leeftijdsstijging van CGA verschilt dus niet tussen CMV-positieve en CMV-negatieve donoren.
+De oorspronkelijke hoofdmodel zonder interactie is dus voldoende en zuiniger.
 
 
 3. Batch-verdeling (table) — Verklaart je leverage-punten én het batch-effect
 Alle vier de batches (20201752, 20211036, 20211037 en 20212223) bevatten zowel Young Adults als Older Adults.De eerste batch (20201752, 42 samples) was je referentie-batch, terwijl 20212223 slechts 4 donoren bevat (2 Young Adult, 2 Older Adult) Dit verklaart meteen twee dingen uit je eerdere plots:De 4 puntjes met hogere leverage ($0{,}26$–$0{,}30$) rechts in de Residuals vs. Leverage-plot zijn precies de 4 donoren uit die kleine batch20212223.Omdat er wel een lichte scheefheid zit in hoe jong en oud over de andere batches zijn verdeeld (bijv. 32 jong vs. 10 oud in 20201752, en 6 jong vs. 17 oud in 20211037), was batch-correctie noodzakelijk om biologische leeftijd netjes te scheiden van technische batch-verschillen.
 
 ## Plots
-1. Residuals vs. Fitted (linksboven): De rode trendlijn vertoont een duidelijke dip rond voorspelde waarden van 1 tot 2 in plaats van volledig vlak op nul te liggen. Omdat het model uitsluitend categorische variabelen (age_group, sex, cmv en batch) bevat, wijst deze knik niet op niet-lineariteit van een continue voorspeller, maar op kleine residuele verschillen tussen specifieke subgroepen (versterkt door enkele lage uitschieters zoals observaties 10 en 25) die niet volledig door het additieve hoofdmodel zonder interactietermen worden gevangen
+1. Residuals vs. Fitted (linksboven): De rode trendlijn vertoont een duidelijke dip rond voorspelde waarden van 1 tot 2 in plaats van volledig vlak op nul te liggen. Omdat het model uitsluitend categorische variabelen (age_group, sex, cmv en batch) bevat, wijst deze knik niet op niet-lineariteit van een continue voorspeller, maar op kleine residuele verschillen tussen specifieke subgroepen (versterkt door enkele lage uitschieters die niet volledig door het additieve hoofdmodel zonder interactietermen worden gevangen
 
-2. Q-Q Residuals (rechtsboven):Bijna alle bolletjes liggen strak op de schuine stippellijn, met slechts een paar lichte uitschieters helemaal aan de uiteinden (zoals punt 8 en 25/70). De residuen (de overgebleven fouten van je model) zijn netjes normaal verdeeld, waardoor je p-waarden en 95%-betrouwbaarheidsintervallen betrouwbaar zijn.
+2. Q-Q Residuals (rechtsboven):Bijna alle bolletjes liggen strak op de schuine stippellijn, met slechts een paar lichte uitschieters helemaal aan de uiteinden. De residuen (de overgebleven fouten van je model) zijn netjes normaal verdeeld, waardoor de p-waarden en 95%-betrouwbaarheidsintervallen betrouwbaar zijn.
 
 3. Scale-Location (linksonder):De rode lijn is vrij horizontaal en de spreiding van de punten is over alle voorspelde waarden (Fitted values van -1 tot 3) ongeveer even groot.Conclusie: Er is sprake van homoscedasticiteit (gelijke variantie van de fouten over alle groepen heen).
 
-4. Residuals vs Leverage (rechtsonder):Rechts staan een paar punten met een wat hogere leverage (rond 0.26 - 0.30; waarschijnlijk donoren in een kleine batch zoals batch20212223), maar geen enkel punt overschrijdt de stippellijn van Cook's distance (0.5).Conclusie: Er zijn geen extreme invloedrijke uitschieters (influential outliers) die in hun eentje je regressieresultaten scheeftrekken
+4. Residuals vs Leverage (rechtsonder):Rechts staan een 5  punten met een wat hogere leverage (rond 0.26 - 0.30; waarschijnlijk donoren in de kleine batch  batch20212223, maar geen enkel punt overschrijdt de stippellijn van Cook's distance (0.5).Conclusie: Er zijn geen extreme invloedrijke uitschieters (influential outliers) die in hun eentje je regressieresultaten scheeftrekken
 
 # STAP 4: Visualisaties 
 ```{r}
+# STAP 4: Visualisaties
 age_term_name <- grep("^age_group", coef_table$term, value = TRUE)[1]
 age_row  <- coef_table %>% filter(term == age_term_name)
 age_est  <- age_row$estimate
@@ -665,20 +667,19 @@ pA <- ggplot(df_baseline, aes(x = age_group, y = protein_npx, colour = cmv)) +
              alpha = 0.75, size = 2.2) +
   scale_colour_manual(values = c("Negative" = "#D95F02", "Positive" = "#1B9E77"), name = "CMV status") +
   labs(
-    title = "CGA by age group & CMV",
-    subtitle = sprintf("n = %d | \u03b2 = %.3f (p = %.2e) | Adj. R\u00b2 = %.2f",
+    title = "CGA by age group & CMV (batch-adjusted model)",
+    subtitle = sprintf("n = %d | Adjusted \u03b2 = %.3f (p = %.2e) | Adj. R\u00b2 = %.2f",
                        nrow(df_baseline), age_est, age_p, r2_adj),
     x = "Age group",
     y = "CGA expression (NPX, log2)"
   ) +
   theme_classic(base_size = 11) +
   theme(
-    plot.title = element_text(face = "bold", size = 11),
+    plot.title = element_text(face = "bold", size = 10.5),
     plot.subtitle = element_text(size = 8.8, colour = "grey25"),
     legend.position = "top"
   )
 
-# Toon in de forest plot de belangrijkste biologische termen (zonder alle losse batch-dummies te laten verdrinken)
 forest_tbl <- coef_table %>%
   filter(term != "(Intercept)", !grepl("^batch", term)) %>%
   mutate(
@@ -722,20 +723,36 @@ pB <- ggplot(forest_tbl, aes(x = estimate, y = label_y, colour = sig_flag)) +
     plot.margin = ggplot2::margin(t = 4, r = 18, b = 4, l = 4)
   )
 
+
+
+
+
+pA <- pA +
+  theme(plot.title.position = "plot", plot.margin = ggplot2::margin(t = 4, r = 22, b = 4, l = 4))
+
+pB <- pB +
+  theme(plot.margin = ggplot2::margin(t = 4, r = 12, b = 4, l = 26))
+
 fig_part2_agegroup <- (pA | pB) +
-  plot_layout(widths = c(1.2, 1)) +
+  plot_layout(widths = c(1.15, 1)) +
   plot_annotation(tag_levels = "A") &
-  theme(plot.margin = ggplot2::margin(t = 8, r = 16, b = 6, l = 8))
+  theme(
+    plot.tag = element_text(face = "bold", size = 12)
+  )
 
 print(fig_part2_agegroup)
 
+
 ```
 
-Paneel A: CGA by age group & CMV 
-n = 95: De analyse is uitgevoerd op 95 onafhankelijke baseline-donoren. beta = 1,649 (p = 1,26 10^-12): Oudere volwassenen (Older Adult) hebben gemiddeld 1,65 NPX (log_2) meer CGA dan jonge volwassenen (Young Adult), na correctie voor batch, CMV en geslacht. Omgerekend is dat ruim 3 keer zoveel eiwit (2^1,649 = ~ 3,14), en de extreem lage $p$-waarde laat zien dat dit verschil zeer statistisch significant is.R^2 = 0,60: Het volledige model verklaart 60% van alle verschillen in CGA-expressie tussen de 95 donoren.De boxplots: De mediane CGA-waarde ligt bij Young Adults rond 0,5–0,6 NPX en stijgt bij Older Adults naar ongeveer 1,6 NPX (CMV-negatief) en 2,6 NPX (CMV-positief), terwijl CMV-positief en CMV-negatief binnen beide leeftijdsgroepen grotendeels overlappen.
+Paneel A: CGA by age group, CMV & Batch 
+n = 96: De analyse is uitgevoerd op 96 onafhankelijke baseline-donoren.
+Adjusted beta = 1,649 (p = 1,00 10^-12): Oudere volwassenen (Older Adult) hebben gemiddeld 1,649 NPX (log_2) meer CGA dan jonge volwassenen (Young Adult), na correctie voor batch, CMV en geslacht. Omgerekend is dat ruim 3 keer zoveel eiwit (2^1,649 = ~ 3,14), en de extreem lage p-waarde laat zien dat dit verschil zeer statistisch significant is. 
+Adjusted R^2 = 0,60: Het volledige model verklaart 60% van alle verschillen in CGA-expressie tussen de 96 donoren.
+De boxplots: De mediane CGA-waarde ligt bij Young Adults rond 0,5–0,6 NPX en stijgt bij Older Adults naar ongeveer 1,6 NPX (CMV-negatief) en 2,6 NPX (CMV-positief), terwijl CMV-positief en CMV-negatief binnen beide leeftijdsgroepen grotendeels overlappen.
 
 Paneel B: Adjusted effects (95% CI)
-Age group (Older vs. Young): Het punt ligt op +1,65 NPX met een 95%-betrouwbaarheidsinterval van [1,25; 2,05] (rood, significant). Omdat het hele interval ruim rechts van de nullijn ligt, is er een sterk positief leeftijdseffect.Sex (Male vs. Female): Het punt ligt op -1,23 NPX met een 95%-betrouwbaarheidsinterval van [-1,59; -0,86] (rood, significant). Mannen hebben gemiddeld ongeveer 57% lagere CGA-waarden dan vrouwen (2^-1,228 = ~ 0,43).CMV (Pos. vs. Neg.): Het punt ligt op 0.21 NPX met een 95%-betrouwbaarheidsinterval van [-0,15; 057] (blauw, niet significant). Omdat het interval de verticale stippellijn op 0 kruist, heeft CMV-status geen aantoonbaar effect op CGA.
+Age group (Older vs. Young): Het punt ligt op +1,65 NPX met een 95%-betrouwbaarheidsinterval van [1,25; 2,04] (rood, significant). Omdat het hele interval ruim rechts van de nullijn ligt, is er een sterk positief leeftijdseffect.Sex (Male vs. Female): Het punt ligt op -1,21 NPX met een 95%-betrouwbaarheidsinterval van [-1,59; -0,85] (rood, significant). Mannen hebben gemiddeld ongeveer 57% lagere CGA-waarden dan vrouwen (2^-1,228 = ~ 0,43).CMV (Pos. vs. Neg.): Het punt ligt op 0.24 NPX met een 95%-betrouwbaarheidsinterval van [-0,12; 059] (blauw, niet significant). Omdat het interval de verticale stippellijn op 0 kruist, heeft CMV-status geen aantoonbaar effect op CGA.
 
 # "In een multivariabel lineair regressiemodel op $n = 95$ onafhankelijke baseline-donoren (leeftijd 25–65 jaar) stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta = 0{,}0236\ \log_2\text{ NPX/jaar}$, 95%-BI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), gecorrigeerd voor CMV-serostatus ($p = 0{,}157$) en biologisch geslacht ($p = 0{,}526$). Het model verklaart 45,4% van de variantie (adjusted $R^2 = 0{,}454$), multicollineariteit is afwezig ($\text{VIF} \le 1{,}04$) en een kwadratische leeftijdsterm verbetert de passing niet ($p = 0{,}951$). Daarmee verwerpen we de nulhypothese en bevestigen we dat hogere leeftijd samengaat met hogere GDF15-niveaus, onafhankelijk van CMV en geslacht"
 
