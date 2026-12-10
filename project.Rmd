@@ -1053,755 +1053,264 @@ Voor 1322 eiwitten werd een lineair regressiemodel uitgevoerd waarbij gecorrigee
 Onderzoeksvraag:
 Kan de leeftijdsgroep (Young Adult vs Older Adult) voorspeld worden op basis van plasma-eiwitexpressie?
 
-###Stap A: Baseline cohort
-* **Voorkomen van Pseudoreplicatie:** De Olink-dataset bevat herhaalde longitudinale metingen van dezelfde proefpersonen. Het analyseren van alle 867 stalen zonder correctie zou leiden tot afhankelijke observaties, onderschatting van de standaardfouten en kunstmatig lage p-waarden (fout-positieven). Om statistische onafhankelijkheid te garanderen, filteren we de dataset strikt tot **één baseline-staal per unieke donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
+**Hypothese:** H0: Een model op absis van eiwitprofielen voorspelt leeftijdsgroep niet beter dan toeval (AUC = 0,5). H1: Een model op basis van eiwitprofielen voorspelt leeftijdsgroep beter dan toeval (AUC > 0,5). 
+
+**Aanpak:** We vergelijken twee classificatiemodellen op dezelfde train/test-split: een random forest op alle eiwitten en een LASSO-logistische regressie, die zelf een beperkt aantal eiwitten selecteert. De robuustheid van het random forest wordt gecontroleerd met 100 herhaalde splits.
 
 ```{r}
-baseline_samples <- sample_data %>%
-  filter(sample.daysSinceFirstVisit == 0) %>%
-  distinct(subject.subjectGuid, .keep_all = TRUE)
-
-table(baseline_samples$subject.ageGroup)
-```
-Enkel baseline-stalen werden opgenomen zodat elke deelnemer slechts één keer voorkomt in de analyse.
-
-
-###STAP B: Dataset maken
-Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele (subject.ageGroup) gekend is.
-```{r}
-ml_data <- protein_filtered %>%
-  filter(
-    sample_kit_id %in%
-      baseline_samples$sample_kit_id
-  ) %>%
-  inner_join(
-    baseline_samples %>%
-      select(
-        sample_kit_id,
-        subject.ageGroup
-      ),
-    by = "sample_kit_id"
-  )
-
-dim(ml_data)
-table(ml_data$subject.ageGroup)
-
-colSums(is.na(ml_data)) %>% ## aantal missende waarden per proteïn
-  sort(decreasing = TRUE) %>%
-  head(20)
-```
-De machine learning dataset werd samengesteld door de baseline-metingen te koppelen aan de gefilterde proteomicsdata. De uiteindelijke dataset bevatte 96 onafhankelijke deelnemers en 1322 eiwitmetingen. De uitkomstvariabele was leeftijdsgroep (Young Adult versus Older Adult).
-
-###STAP C: Klassebalans
-Omdat machine learning-modellen gevoelig kunnen zijn voor onevenwichtige groepen. Wanneer één klasse sterk oververtegenwoordigd is, kan een model een hoge accuracy behalen door voornamelijk die klasse te voorspellen. Daarom werd eerst gecontroleerd of beide leeftijdsgroepen voldoende vertegenwoordigd waren.
-```{r}
-ggplot(
-  ml_data,
-  aes(
-    x = subject.ageGroup,
-    fill = subject.ageGroup
-  )
-) +
-  geom_bar(width = 0.6) +
-  geom_text(
-    stat = "count",
-    aes(label = after_stat(count)),
-    vjust = -0.5
-  ) +
-  scale_fill_manual(
-    values = c(
-      "Young Adult" = "#377eb8",
-      "Older Adult" = "#e41a1c"
-    )
-  ) +
-  theme_bw() +
-  labs(
-    title = "Age group distribution in the machine learning dataset",
-    x = "Age group",
-    y = "Number of participants"
-  ) +
-  theme(
-    legend.position = "none"
-  )
-```
-De verdeling tussen de leeftijdsgroepen is goed gebalanceerd, met 49 jonge volwassenen en 47 oudere volwassenen. Daarom waren geen bijkomende technieken nodig om klasse-onevenwicht te corrigeren.
-
-###STAP D: Test/Train split
-Machine learning heeft als doel voorspellingen te maken of nieuw, ongeziene data. Daarom splitsen we de dataset op in trainingsdata (80%) en testdata (20%). Daarnaast behouden we de verhouding tussen jonge en oudere volwassenen in beide datasets. 
-```{r}
-#install.packages("caret")
-```
-
-```{r}
-library(caret)
-
-set.seed(123)
-
-train_idx <- createDataPartition(
-  ml_data$subject.ageGroup,
-  p = 0.8,
-  list = FALSE
-)
-
-train_data <- ml_data[train_idx, ]
-test_data  <- ml_data[-train_idx, ]
-
-#controle
-dim(train_data)
-
-dim(test_data)
-
-table(train_data$subject.ageGroup)
-
-table(test_data$subject.ageGroup)
-
-prop.table(
- table(train_data$subject.ageGroup)
-)
-
-prop.table( 
- table(test_data$subject.ageGroup)   ##aatonen 50%/50%
-)
-```
-De machine learning dataset werd opgesplitst in een trainingset (N = 78) en een onafhankelijke testset (N = 18). Door gebruik te maken van stratificatie bleef de verdeling tussen jonge en oudere volwassenen behouden. De trainingset bevatte 40 jonge en 38 oudere volwassenen, terwijl de testset exact gebalanceerd was met 9 jonge en 9 oudere volwassenen.
-
-###STAP E: Preprocessing en schaling zonder data leakage
-Machine learning-modellen kunnen beïnvloed worden door verschillen in schaal tussen voorspellers. Daarom werd eerst nagegaan of de eiwitmetingen vergelijkbare verdelingen en spreidingen vertoonden.
-```{r}
-# Enkel eiwitmetingen behouden
-x_train <- train_data %>%
-  select(
-    -sample_kit_id,
-    -subject.ageGroup
-  )
-
-x_test <- test_data %>%
-  select(
-    -sample_kit_id,
-    -subject.ageGroup
-  )
-```
-
-```{r}
-# Willekeurige selectie van 10 eiwitten visualiseren om te kijken of schaling nodig is 
-
-set.seed(123)
-
-selected_proteins <- sample(
-  colnames(x_train),
-  10
-)
-
-plot_data <- x_train %>%
-  select(all_of(selected_proteins)) %>%
-  pivot_longer(
-    everything(),
-    names_to = "Protein",
-    values_to = "NPX"
-  )
-
-ggplot(
-  plot_data,
-  aes(
-    x = Protein,
-    y = NPX
-  )
-) +
-  geom_boxplot(fill = "#377eb8") +
-  coord_flip() +
-  theme_bw() +
-  labs(
-    title = "Verdeling van willekeurig geselecteerde eiwitten",
-    x = "Eiwit",
-    y = "NPX"
-  )
-```
-De distributies van de geselecteerde eiwitten vertoonden duidelijke verschillen in zowel gemiddelde expressie als spreiding. Sommige eiwitten hadden voornamelijk waarden rond nul, terwijl andere aanzienlijk hogere NPX-waarden vertoonden. Om te vermijden dat eiwitten met grotere schalen een onevenredig grote invloed zouden hebben op het classificatiemodel, werden de eiwitmetingen genormaliseerd met behulp van een Z-score transformatie.
-```{r}
-# Gemiddelden en standaarddeviaties berekenen op de trainingset
-
-train_means <- apply(
-  x_train,
-  2,
-  mean
-)
-
-train_sds <- apply(
-  x_train,
-  2,
-  sd
-)
-
-# Trainingset schalen
-
-x_train_scaled <- scale(
-  x_train,
-  center = train_means,
-  scale = train_sds
-)
-
-# Testset schalen met dezelfde parameters
-
-x_test_scaled <- scale(
-  x_test,
-  center = train_means,
-  scale = train_sds
-)
-```
-Om data leakage te vermijden werden het gemiddelde en de standaarddeviatie uitsluitend berekend op de trainingset. Deze parameters werden vervolgens gebruikt om zowel de trainings- als de testset te schalen.
-
-```{r}
-#Bewijs dat de schaling heeft gewerkt
-# Geschaalde trainingset omzetten naar dataframe
-
-x_train_scaled_df <- as.data.frame(x_train_scaled)
-
-# Dezelfde 10 eiwitten visualiseren na schaling
-
-plot_data_scaled <- x_train_scaled_df %>%
-  select(all_of(selected_proteins)) %>%
-  pivot_longer(
-    everything(),
-    names_to = "Protein",
-    values_to = "NPX_scaled"
-  )
-
-ggplot(
-  plot_data_scaled,
-  aes(
-    x = Protein,
-    y = NPX_scaled
-  )
-) +
-  geom_boxplot(fill = "#e41a1c") +
-  coord_flip() +
-  theme_bw() +
-  labs(
-    title = "Verdeling van dezelfde eiwitten na Z-score normalisatie",
-    x = "Eiwit",
-    y = "Gestandaardiseerde waarde"
-  )
-```
-Na Z-score normalisatie werden de verdelingen van de eiwitten opnieuw gevisualiseerd.  We schaalden de eiwitten als standaard voorbereiding. Voor het random forest en voor een ongestrafte logistische regressie verandert dit de voorspellingen niet, maar het is wel nodig bij schaalgevoelige modellen.
-
-###STAP F: Machine learning modellen
-Om te onderzoeken of leeftijdsgroep voorspeld kan worden op basis van plasma-eiwitexpressie, werden twee verschillende classificatiemodellen met elkaar vergeleken. Een eerste model gebruikte de volledige eiwitset (1316 eiwitten), terwijl een tweede model gebaseerd was op de 10 meest leeftijdsgeassocieerde eiwitten, geselecteerd binnen de trainingsset. Hierdoor kon worden nagegaan of een compact biomarkerpanel vergelijkbare classificatieprestaties behaalde als een model dat het volledige proteoom gebruikte.
-
-#Model 1: Random Forest
-Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
-
-```{r}
-sum(is.na(x_train_scaled))
-sum(is.na(x_test_scaled))
-
-colSums(is.na(x_train_scaled)) %>%
-  sort(decreasing = TRUE) %>%
-  head(20)
-
-```
-```{r}
-# Eiwitten verwijderen die volledig ontbreken in de trainingset
-
-keep_cols <- colSums(is.na(x_train_scaled)) < nrow(x_train_scaled)
-
-x_train_scaled <- x_train_scaled[, keep_cols]
-x_test_scaled <- x_test_scaled[, keep_cols]
-
-sum(is.na(x_train_scaled))
-sum(is.na(x_test_scaled))
-```
-
-Model 1: Random Forest
-```{r}
-library(randomForest)
-
-rf_train <- data.frame(
-  AgeGroup = factor(train_data$subject.ageGroup),
-  x_train_scaled
-)
-
-rf_test <- data.frame(
-  AgeGroup = factor(test_data$subject.ageGroup),
-  x_test_scaled
-)
-set.seed(123)
-
-rf_model <- randomForest(
-  AgeGroup ~ .,
-  data = rf_train,
-  ntree = 500,
-  importance = TRUE
-)
-
-rf_model
-
-train_pred <- predict(
-  rf_model,
-  newdata = rf_train
-)
-
-confusionMatrix(
-  train_pred,
-  rf_train$AgeGroup
-)
-
-```
-Evaluatie:
-```{r}
-rf_pred <- predict(
-  rf_model,
-  newdata = rf_test
-)
-
-library(caret)
-
-rf_cm <- confusionMatrix(
-  rf_pred,
-  rf_test$AgeGroup,
-  positive = "Older Adult"
-)
-
-rf_cm
-```
-Confusion matrix matrix figuur
-```{r}
-cm <- table(
-  Predicted = rf_pred,
-  Actual = rf_test$AgeGroup
-)
-
-cm_df <- as.data.frame(cm)
-
-ggplot(
-  cm_df,
-  aes(
-    x = Actual,
-    y = Predicted,
-    fill = Freq
-  )
-) +
-  geom_tile(color = "white") +
-  geom_text(
-    aes(label = Freq),
-    size = 6,
-    fontface = "bold"
-  ) +
-  scale_fill_gradient(
-    low = "#deebf7",
-    high = "#08519c"
-  ) +
-  theme_bw() +
-  labs(
-    title = "Confusion Matrix - Random Forest",
-    x = "Werkelijke leeftijdsgroep",
-    y = "Voorspelde leeftijdsgroep"
-  )
-rf_cm$byClass["F1"]
-```
-The Random Forest classifier achieved an accuracy of 83.3% on the independent test set. Sensitivity reached 100%, indicating that all older adults were correctly identified. Specificity was 66.7%, indicating that three younger adults were incorrectly classified as older adults. Overall, the model demonstrated good predictive performance despite the relatively small sample size.
-```{r}
-#options(download.file.method = "libcurl")
-#install.packages("pROC", repos = "https://cloud.r-project.org", dependencies = TRUE)
-```
-ROC en AUC
-```{r}
-library(pROC)
-
-rf_prob <- predict(
-  rf_model,
-  newdata = rf_test,
-  type = "prob"
-)
-
-roc_rf <- roc(
-  response = rf_test$AgeGroup,
-  predictor = rf_prob[, "Older Adult"]
-)
-
-plot(
-  roc_rf,
-  col = "#2E8B57",
-  lwd = 3,
-  main = "ROC-curve Random Forest"
-)
-
-auc(roc_rf)
-ci.auc(roc_rf) ##95%BI
-```
-Het model behaalde een AUC van 0,938, wat aantoont dat het uitstekend onderscheid maakt tussen jonge en oudere volwassenen.
-Feature importance
-```{r}
-varImpPlot(
-  rf_model,
-  n.var = 20,
-  main = "Top 20 belangrijkste eiwitten"
-)
-
-importance_df <- data.frame(
- Protein = rownames(
-   importance(rf_model)
- ),
- Importance =
-   importance(rf_model)[,
-   "MeanDecreaseGini"]
-)
-
-importance_df %>%
- arrange(
-  desc(Importance)
- ) %>%
- head(20)
-```
-De feature importance analyse toonde aan dat EDA2R, LTBP2, en CXCL17 tot de belangrijkste voorspellers van leeftijdsgroep behoorden. Opvallend is dat verschillende van deze eiwitten ook tot de meest significant differentieel geëxprimeerde eiwitten uit Part 3 behoorden. Dit suggereert dat de biologische signalen die geassocieerd zijn met veroudering ook een belangrijke bijdrage leveren aan de classificatie van jonge en oudere volwassenen.
-
-
-PCA van trainingsset 
-````{r}
-pca_ml <- prcomp(
- x_train_scaled
-)
-
-
-library(ggplot2)
-
-pca_df <- data.frame(
- PC1 = pca_ml$x[,1],
- PC2 = pca_ml$x[,2],
- AgeGroup =
-   train_data$subject.ageGroup
-)
-
-ggplot(
- pca_df,
- aes(
-  PC1,
-  PC2,
-  colour = AgeGroup
- )
-)+
-geom_point(size=3)+
-theme_bw()
-````
-
-cross validation  
-````{r}
-library(caret)
-
-ctrl <- trainControl(
- method = "cv",
- number = 5
-)
-
-rf_cv <- train(
- x = x_train_scaled,
- y = factor(
-   train_data$
-   subject.ageGroup
- ),
- method = "rf",
- trControl = ctrl
-)
-
-rf_cv
-````
-
-CONCLUSIE model 1:
-Een Random Forest-classificator die was getraind op alle beschikbare eiwitten, behaalde een nauwkeurigheid van 83,3% op de onafhankelijke testset. De sensitiviteit bedroeg 100%, wat aangeeft dat alle oudere volwassenen correct werden geclassificeerd, terwijl de specificiteit 66,7% bedroeg. Het model behaalde een AUC van 0,938, wat wijst op een uitstekend onderscheid tussen jonge en oudere volwassenen. Uit de analyse van het belang van kenmerken kwamen verschillende leeftijdsgerelateerde eiwitten naar voren, waaronder CXCL17, EDA2R en LTBP2, die ook in de differentiële expressieanalyse werden geïdentificeerd.
-
-#Model 2: Top 10 biomarkerpanel
-Om te onderzoeken of een beperkt biomarkerpanel vergelijkbare voorspellende prestaties behaalt als een model gebaseerd op het volledige proteoom, werd een tweede classificatiemodel opgebouwd. Om data leakage te vermijden werd de selectie van de biomarkers uitsluitend uitgevoerd binnen de trainingset.
-
-Stap 1: Belangrijkste eiwitten selecteren binnen de trainingset
-
-Per eiwit voeren we een t-test uit tussen jong en oud, enkel op de trainingsdata. Een lage p-waarde betekent dat het eiwit sterk verschilt tussen de groepen. Dit is een eenvoudige screening, zonder covariaten, bedoeld om kandidaten te kiezen.
-```{r}
-train_long <- train_data %>%
-  pivot_longer(
-    -c(sample_kit_id, subject.ageGroup),
-    names_to = "protein",
-    values_to = "NPX"
-  )
-
-train_results <- train_long %>%
-  group_by(protein) %>%
-  summarise(
-    p_value = t.test(
-      NPX ~ subject.ageGroup
-    )$p.value,
-    .groups = "drop"
-  ) %>%
-  arrange(p_value)
-
-```
-
-Stap 2: Top 10 eiwitten selecteren
-
-We houden de 10 eiwitten met de laagste p-waarden. We kozen 10 en niet 20 omdat een gewone logistische regressie met veel voorspellers op slechts 78 personen instabiel kan worden (separatie).
-```{r}
-top10 <- train_results %>%
-  slice(1:10) %>%
-  pull(protein)
-
-top10
-```
-Stap 3: Dataset voor model 2
-
-We maken een train- en testset met enkel de leeftijdsgroep en de 10 gekozen eiwitten. Dezelfde 10 eiwitten worden in beide sets gebruikt.
-```{r}
-train_top10 <- train_data %>%
-  select(
-    subject.ageGroup,
-    all_of(top10)
-  )
-
-test_top10 <- test_data %>%
-  select(
-    subject.ageGroup,
-    all_of(top10)
-  )
-```
-
-Stap 4: logistische regressie trainen
-
-```{r}
-#factor van maken
-train_top10$subject.ageGroup <- factor(
-  train_top10$subject.ageGroup
-)
-
-test_top10$subject.ageGroup <- factor(
-  test_top10$subject.ageGroup
-)
-levels(train_top10$subject.ageGroup)
-
-#model
-
-log_model <- glm(
-  subject.ageGroup ~ .,
-  data = train_top10,
-  family = binomial
-)
-```
-Convergentiecontrole
-```{r}
-nobs(log_model)                # moet 78 zijn
-log_model$converged            # TRUE = het model is geconvergeerd
-range(fitted(log_model))       # kansen vlak bij 0 of 1 wijzen op separatie
-```
-Het model met 10 eiwitten is niet geconvergeerd en de voorspelde kansen liggen tegen 0 en 1 aan (2,2×10⁻¹⁶ tot 1). Dat wijst op (quasi-)volledige separatie: jong en oud zijn met deze eiwitten in de trainingsdata perfect te scheiden. De coëfficiënten en p-waarden van dit model zijn daardoor onbetrouwbaar, en we gebruiken het enkel om te voorspellen. De perfecte score op de testset (18 personen) moet voorzichtig geïnterpreteerd worden en bevestigt vooral dat de groepen goed scheidbaar zijn met deze eiwitten.
-
-Stap 5: voorspellingen maken
-
-Voor elke testpersoon berekent het model de kans dat die persoon jong is. 
-```{r}
-prob <- predict(
-  log_model,
-  newdata = test_top10,
-  type = "response"
-)
-```
-
-Stap 6: Klassen voorspellen
-```{r}
-pred <- ifelse(
-  prob > 0.5,
-  "Young Adult",
-  "Older Adult"
-)
-
-pred <- factor(
-  pred,
-  levels = levels(test_top10$subject.ageGroup)
-)
-```
-
-Stap 7: Evalueren
-
-De confusion matrix vergelijkt de voorspelde met de werkelijke klasse. De diagonaal toont de juiste voorspellingen. Accuracy is het aandeel juiste voorspellingen, sensitiviteit het aandeel ouderen dat als oud herkend wordt, specificiteit het aandeel jongeren dat als jong herkend wordt.
-```{r}
-library(caret)
-
-log_cm <- confusionMatrix(
-  pred,
-  test_top10$subject.ageGroup,
-  positive = "Older Adult"
-)
-
-log_cm
-```
-```{r}
-library(ggplot2)
-
-plot_cm <- function(cm, titel) {
-  df <- as.data.frame(cm$table)
-  ggplot(df, aes(x = Reference, y = Prediction, fill = Freq)) +
-    geom_tile(colour = "white") +
-    geom_text(aes(label = Freq), size = 8) +
-    scale_fill_gradient(low = "white", high = "#2E8B57") +
-    labs(title = titel, x = "Werkelijke klasse", y = "Voorspelde klasse") +
-    theme_bw() +
-    theme(legend.position = "none")
-}
-
-plot_cm(log_cm, "Confusion matrix: logistische regressie (top 10)")
-```
-
-
-Stap 8: ROC
-De ROC-curve zet sensitiviteit uit tegenover 1 − specificiteit voor alle mogelijke drempels. De AUC is de kans dat een willekeurige jongere een hogere jong-kans krijgt dan een willekeurige oudere. AUC = 1 betekent perfecte scheiding, 0,5 betekent gokken.
-```{r}
-install.packages("pROC")
-library(pROC)
-
-roc_log <- roc(
-  response = test_top10$subject.ageGroup,
-  predictor = prob
-)
-
-plot(
-  roc_log,
-  col = "#B2182B",
-  lwd = 3,
-  main = "ROC curve - Logistic Regression"
-)
-
-auc(roc_log)
-```
-CONCLUSIE
-Het logistische regressiemodel met de 10 belangrijkste eiwitten (geselecteerd binnen de trainingsset) classificeerde alle 18 testpersonen correct, tegenover 15 van de 18 voor het random forest met alle eiwitten. Een klein panel van eiwitten volstaat dus om de leeftijdsgroep te voorspellen. Omdat de testset slechts 18 personen bevat en de betrouwbaarheidsintervallen van beide modellen overlappen, kunnen we niet besluiten dat het panel beter presteert dan het random forest. Beide modellen gebruiken dezelfde 96 personen en dezelfde split, dus het verschil is klein ten opzichte van de onzekerheid.
-
-Maar omdat het logistische model niet convergeerde, beschouwen we het random forest als hoofdresultaat en het panel als verkennende aanvulling.
-
-BEPERKINGEN
-Kleine steekproef (96 personen) en een testset van slechts 18 personen; één enkele split; twee uitersten (jong versus oud) zonder middengroep; batch hangt deels samen met leeftijdsgroep zonder dat de ML-data batch-gecorrigeerd zijn; geen externe validatie. Herhaalde cross-validatie en validatie in een onafhankelijk cohort zouden de resultaten betrouwbaarder maken.
-
-
-
 library(tidyverse)
 library(caret)
 library(randomForest)
 library(glmnet)
 library(pROC)
 library(patchwork)
+library(knitr)
+```
 
-# 1. Data inladen en filteren (1.316 complete eiwitten op N = 96 baseline-donoren)
-data_clean    <- read_csv("data_clean.csv", show_col_types = FALSE)
-protein_clean <- read_csv("protein_clean.csv", show_col_types = FALSE)
-protein_anno  <- read_csv("protein_annotation.csv", show_col_types = FALSE)
+### Stap A: Baseline cohort
 
-pairs_df <- protein_anno %>%
-  filter(!is.na(same_assay_as)) %>%
-  arrange(n_missing) %>%
-  distinct(olink_id, .keep_all = TRUE)
+De dataset bevat herhaalde metingen van dezelfde proefpersonen. Als dezelfde persoon in zowel de trainings- als de testset zou zitten, zou het model die persoon herkennen en lijkt de test beter dan hij is. Daarom houden we **één baseline-staal per donor** (`sample.daysSinceFirstVisit == 0`), zodat elke rij een onafhankelijke persoon is.
 
-valid_proteins <- protein_anno %>%
-  filter(!protein %in% pairs_df$same_assay_as, pct_below_lod <= 50) %>%
-  pull(protein)
-
-baseline_ml <- data_clean %>%
+```{r}
+baseline_samples <- data_clean %>%
   filter(sample.daysSinceFirstVisit == 0) %>%
   arrange(subject.subjectGuid, sample.subjectAgeAtDraw) %>%
-  distinct(subject.subjectGuid, .keep_all = TRUE) %>%
-  inner_join(
-    protein_clean %>% dplyr::select(sample_kit_id, all_of(valid_proteins)),
-    by = "sample_kit_id"
-  ) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+nrow(baseline_samples)
+table(baseline_samples$subject.ageGroup)
+```
+
+
+### STAP B: Dataset maken
+
+Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele. Eiwitten met ontbrekende waarden bij de baseline-donoren laten we weg, omdat random forest en LASSO geen NA's accepteren.
+```{r}
+ml_data <- baseline_samples %>%
+  inner_join(protein_filtered, by = "sample_kit_id") %>%
   mutate(ageGroup = factor(subject.ageGroup, levels = c("Young Adult", "Older Adult")))
 
-complete_proteins <- valid_proteins[colSums(is.na(baseline_ml[valid_proteins])) == 0]
-cat("Donors:", nrow(baseline_ml), "| Complete eiwitten:", length(complete_proteins), "\n")
-print(table(baseline_ml$ageGroup))
+all_proteins      <- setdiff(colnames(protein_filtered), "sample_kit_id")
+n_na              <- colSums(is.na(ml_data[all_proteins]))
+complete_proteins <- all_proteins[n_na == 0]
 
-# 2. Primaire gestratificeerde 80/20 train/test-split (n = 78 train, n = 18 test)
+c(donoren = nrow(ml_data),
+  eiwitten_totaal = length(all_proteins),
+  eiwitten_zonder_NA = length(complete_proteins),
+  eiwitten_verwijderd = sum(n_na > 0))
+```
+
+### STAP C: Klassebalans
+
+Bij sterk ongelijke groepen kan een model een hoge accuracy halen door vooral de grootste klasse te voorspellen. Daarom controleren we eerst of beide groepen goed vertegenwoordigd zijn.
+
+```{r}
+ggplot(ml_data, aes(x = ageGroup, fill = ageGroup)) +
+  geom_bar(width = 0.6) +
+  geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.5) +
+  scale_fill_manual(values = c("Young Adult" = "#377eb8", "Older Adult" = "#e41a1c")) +
+  theme_bw() +
+  labs(title = "Age group distribution in the machine learning dataset",
+       x = "Age group", y = "Number of participants") +
+  theme(legend.position = "none")
+```
+De verdeling tussen de leeftijdsgroepen is goed gebalanceerd, met 49 jonge volwassenen en 47 oudere volwassenen. Daarom waren geen bijkomende technieken nodig om klasse-onevenwicht te corrigeren.
+
+### STAP D: Test/Train split
+
+Machine learning heeft als doel voorspellingen te maken of nieuw, ongeziene data. Daarom splitsen we de dataset op in trainingsdata (80%) en testdata (20%). Daarnaast behouden we de verhouding tussen jonge en oudere volwassenen in beide datasets. 
+
+```{r}
 set.seed(42)
-train_idx <- createDataPartition(baseline_ml$ageGroup, p = 0.80, list = FALSE)[, 1]
+train_idx <- createDataPartition(ml_data$ageGroup, p = 0.80, list = FALSE)[, 1]
 
-train_x_raw <- as.data.frame(baseline_ml[train_idx, complete_proteins])
-test_x_raw  <- as.data.frame(baseline_ml[-train_idx, complete_proteins])
-train_y     <- baseline_ml$ageGroup[train_idx]
-test_y      <- baseline_ml$ageGroup[-train_idx]
+train_x_raw <- as.data.frame(ml_data[train_idx, complete_proteins])
+test_x_raw  <- as.data.frame(ml_data[-train_idx, complete_proteins])
+train_y     <- ml_data$ageGroup[train_idx]
+test_y      <- ml_data$ageGroup[-train_idx]
+
 cat("Train:", length(train_y), "| Test:", length(test_y), "\n")
+table(train_y)
+table(test_y)
+```
+De machine learning dataset werd opgesplitst in een trainingset (N = 78) en een onafhankelijke testset (N = 18). Door gebruik te maken van stratificatie bleef de verdeling tussen jonge en oudere volwassenen behouden. De trainingset bevatte 40 jonge en 38 oudere volwassenen, terwijl de testset exact gebalanceerd was met 9 jonge en 9 oudere volwassenen.
 
-scaler  <- preProcess(train_x_raw, method = c("center", "scale"))
-train_x <- predict(scaler, train_x_raw)
-test_x  <- predict(scaler, test_x_raw)
+### STAP E: Schaling zonder data leakage
 
-# 3. Model 1: Random Forest trainen en evalueren op primaire testset (n = 18)
+Machine learning-modellen kunnen beïnvloed worden door verschillen in schaal tussen voorspellers. Daarom werd eerst nagegaan of de eiwitmetingen vergelijkbare verdelingen en spreidingen vertoonden. Om data leakage te vermijden werden het gemiddelde en de standaarddeviatie uitsluitend berekend op de trainingset. Deze parameters werden vervolgens gebruikt om zowel de trainings- als de testset te schalen.
+```{r}
+train_means <- colMeans(train_x_raw)
+train_sds   <- apply(train_x_raw, 2, sd)
+
+train_x <- as.data.frame(scale(train_x_raw, center = train_means, scale = train_sds))
+test_x  <- as.data.frame(scale(test_x_raw,  center = train_means, scale = train_sds))
+```
+
+
+```{r}
+set.seed(42)
+selected_proteins <- sample(complete_proteins, 10)
+
+bind_rows(
+  train_x_raw %>%
+    dplyr::select(all_of(selected_proteins)) %>%
+    pivot_longer(everything(), names_to = "protein", values_to = "value") %>%
+    mutate(stage = "Before scaling"),
+  train_x %>%
+    dplyr::select(all_of(selected_proteins)) %>%
+    pivot_longer(everything(), names_to = "protein", values_to = "value") %>%
+    mutate(stage = "After scaling (Z-score)")
+) %>%
+  mutate(stage = factor(stage, levels = c("Before scaling", "After scaling (Z-score)"))) %>%
+  ggplot(aes(x = protein, y = value)) +
+  geom_boxplot(fill = "#2B5C8F", alpha = 0.7) +
+  coord_flip() +
+  facet_wrap(~ stage, scales = "free_x") +
+  labs(title = "Distribution of 10 random proteins before and after scaling",
+       x = NULL, y = "NPX") +
+  theme_classic(base_size = 11)
+```
+Voor het random forest is schalen niet strikt nodig, maar voor LASSO wel: de LASSO-straf hangt af van de schaal van de predictors, dus eiwitten moeten op dezelfde schaal staan.
+
+### STAP F: Machine learning modellen
+
+We vergelijken twee modelen op dezelfde split en dezelfde geschaalde data. 
+
+### Model 1: Random Forest (alle eiwitten)
+
+Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
+
+```{r}
 set.seed(42)
 rf_model <- randomForest(x = train_x, y = train_y, ntree = 500, importance = TRUE)
+rf_model
+```
+EVALUATIE RANDOM FOREST
+"Older Adult" is de positieve klasse: sensitiviteit is het aandeel ouderen dat als oud herkend wordt, specificiteit het aandeel jongeren dat als jong herkend wordt. 
 
-pred_class <- predict(rf_model, newdata = test_x, type = "response")
-pred_prob  <- predict(rf_model, newdata = test_x, type = "prob")[, "Older Adult"]
+```{r}
+rf_pred <- predict(rf_model, newdata = test_x, type = "response")
+rf_prob <- predict(rf_model, newdata = test_x, type = "prob")[, "Older Adult"]
 
-cm      <- confusionMatrix(pred_class, test_y, positive = "Older Adult")
-roc_obj <- roc(
-  response  = test_y,
-  predictor = pred_prob,
-  levels    = c("Young Adult", "Older Adult"),
-  direction = "<",
-  quiet     = TRUE
-)
-auc_val <- as.numeric(auc(roc_obj))
-ci_val  <- as.numeric(ci.auc(roc_obj))
+rf_cm <- confusionMatrix(rf_pred, test_y, positive = "Older Adult")
+rf_cm
 
-cat(sprintf("\nRandom Forest (n = 18) -> Accuracy: %.1f%% (95%% CI: %.1f-%.1f%%) | Sens: %.1f%% | Spec: %.1f%% | F1: %.3f | AUC: %.3f (95%% CI: %.3f-%.3f)\n",
-            cm$overall["Accuracy"] * 100,
-            cm$overall["AccuracyLower"] * 100,
-            cm$overall["AccuracyUpper"] * 100,
-            cm$byClass["Sensitivity"] * 100,
-            cm$byClass["Specificity"] * 100,
-            cm$byClass["F1"],
-            auc_val, ci_val[1], ci_val[3]))
+roc_rf <- roc(response = test_y, predictor = rf_prob,
+              levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
+auc_rf <- as.numeric(auc(roc_rf))
+ci_rf  <- as.numeric(ci.auc(roc_rf))
+c(AUC = auc_rf, CI_laag = ci_rf[1], CI_hoog = ci_rf[3])
+```
+```{r}
+plot_cm <- function(cm, titel) {
+  df <- as.data.frame(cm$table)
+  ggplot(df, aes(x = Reference, y = Prediction, fill = Freq)) +
+    geom_tile(colour = "white") +
+    geom_text(aes(label = Freq), size = 8) +
+    scale_fill_gradient(low = "white", high = "#2B5C8F") +
+    labs(title = titel, x = "Actual class", y = "Predicted class") +
+    theme_bw() +
+    theme(legend.position = "none")
+}
 
-# 4. Model 2 (vergelijking): LASSO logistische regressie (5-fold CV) op dezelfde split
+plot_cm(rf_cm, "Confusion matrix: random forest")
+```
+Het random forest voorspelde 17 van de 18 testpersonen correct (accuracy 94,4%): alle jongeren werden herkend en 8 van de 9 ouderen. Eén oudere werd ten onrechte als jong voorspeld.
+
+De belangrijkste eiwitten volgens het random forest.
+
+```{r}
+imp_mat <- importance(rf_model)
+imp_all <- tibble(protein = rownames(imp_mat), gini = imp_mat[, "MeanDecreaseGini"]) %>%
+  arrange(desc(gini))
+
+head(imp_all, 20)
+```
+### Model 2: LASSO logistische regressie 
+
+Een gewone logistische regressie met veel eiwitten op slechts 78 personen werkt niet: de groepen zijn perfect te scheiden (separatie) en het model convergeert niet. LASSO is een logistische regressie met een L1-straf. Die dwingt de meeste coëfficiënten naar nul, zodat het model zelf een klein aantal eiwitten kiest en stabiel blijft.
+
+```{r}
 set.seed(42)
 y_train_num <- ifelse(train_y == "Older Adult", 1, 0)
-cv_lasso <- cv.glmnet(
-  x      = as.matrix(train_x),
-  y      = y_train_num,
-  family = "binomial",
-  alpha  = 1,
-  nfolds = 5
-)
 
-lasso_prob  <- as.numeric(predict(cv_lasso, newx = as.matrix(test_x), s = "lambda.min", type = "response"))
+cv_lasso <- cv.glmnet(x = as.matrix(train_x), y = y_train_num,
+                      family = "binomial", alpha = 1, nfolds = 5)
+plot(cv_lasso)
+
+lasso_prob  <- as.numeric(predict(cv_lasso, newx = as.matrix(test_x),
+                                  s = "lambda.min", type = "response"))
 lasso_class <- factor(ifelse(lasso_prob > 0.5, "Older Adult", "Young Adult"),
                       levels = c("Young Adult", "Older Adult"))
 
-cm_lasso  <- confusionMatrix(lasso_class, test_y, positive = "Older Adult")
-roc_lasso <- roc(
-  response  = test_y,
-  predictor = lasso_prob,
-  levels    = c("Young Adult", "Older Adult"),
-  direction = "<",
-  quiet     = TRUE
-)
+lasso_cm <- confusionMatrix(lasso_class, test_y, positive = "Older Adult")
+lasso_cm
+
+roc_lasso <- roc(response = test_y, predictor = lasso_prob,
+                 levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
 auc_lasso <- as.numeric(auc(roc_lasso))
 ci_lasso  <- as.numeric(ci.auc(roc_lasso))
 n_nonzero <- sum(as.numeric(coef(cv_lasso, s = "lambda.min"))[-1] != 0)
 
-cat(sprintf("LASSO LogReg (n = 18)  -> Accuracy: %.1f%% (95%% CI: %.1f-%.1f%%) | Sens: %.1f%% | Spec: %.1f%% | F1: %.3f | AUC: %.3f (95%% CI: %.3f-%.3f) | Eiwitten: %d\n",
-            cm_lasso$overall["Accuracy"] * 100,
-            cm_lasso$overall["AccuracyLower"] * 100,
-            cm_lasso$overall["AccuracyUpper"] * 100,
-            cm_lasso$byClass["Sensitivity"] * 100,
-            cm_lasso$byClass["Specificity"] * 100,
-            cm_lasso$byClass["F1"],
-            auc_lasso, ci_lasso[1], ci_lasso[3],
-            n_nonzero))
+c(AUC = auc_lasso, CI_laag = ci_lasso[1], CI_hoog = ci_lasso[3], eiwitten = n_nonzero)
+plot_cm(lasso_cm, "Confusion matrix: LASSO logistic regression")
+```
+```{r}
+lasso_coef <- coef(cv_lasso, s = "lambda.min")
 
-# 5. Robuustheid: 100 herhaalde stratified splits (alle N = 96 donoren geëvalueerd)
+coef_df <- tibble(protein = rownames(lasso_coef)[-1], beta = as.numeric(lasso_coef)[-1]) %>%
+  filter(beta != 0) %>%
+  arrange(desc(abs(beta)))
+
+head(coef_df, 20)
+
+coef_df %>%
+  slice_head(n = 20) %>%
+  mutate(direction = ifelse(beta > 0, "Higher in older adults", "Higher in young adults")) %>%
+  ggplot(aes(x = beta, y = reorder(protein, abs(beta)), fill = direction)) +
+  geom_col(width = 0.72) +
+  scale_fill_manual(values = c("Higher in older adults" = "#D96B27",
+                               "Higher in young adults" = "#2B5C8F"), name = NULL) +
+  labs(title = "LASSO: top proteins by coefficient", x = "Standardised coefficient", y = NULL) +
+  theme_classic(base_size = 11)
+```
+### Stap G: Vergelijking van de modellen
+
+Beide modellen worden op dezelfde testset (n = 18) vergeleken met meerdere maten: accuraatheid, sensitiviteit, specificiteit, F1 en AUC. 
+
+```{r}
+metrics_tbl <- tibble(
+  Model       = c(sprintf("Random forest (%d proteins)", length(complete_proteins)),
+                  sprintf("LASSO (%d proteins)", n_nonzero)),
+  Accuracy    = unname(c(rf_cm$overall["Accuracy"],    lasso_cm$overall["Accuracy"])),
+  Sensitivity = unname(c(rf_cm$byClass["Sensitivity"], lasso_cm$byClass["Sensitivity"])),
+  Specificity = unname(c(rf_cm$byClass["Specificity"], lasso_cm$byClass["Specificity"])),
+  F1          = unname(c(rf_cm$byClass["F1"],          lasso_cm$byClass["F1"])),
+  AUC         = c(auc_rf, auc_lasso)
+) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+kable(metrics_tbl)
+write_csv(metrics_tbl, "table_part4_metrics.csv")
+```
+
+### Stap H: Robuustheid met 100 herhaalde splits
+
+Met maar 18 testpersonen verandert één fout de accuracy al met ongeveer 5,5 procentpunt. Daarom herhalen we de gestratificeerde 80/20-split 100 keer (telkens met nieuwe schaling op de trainingsdata) en kijken we naar de verdeling van de AUC van het random forest.
+
+```{r}
 rep_list <- map(1:100, function(r) {
   set.seed(1000 + r)
-  idx <- createDataPartition(baseline_ml$ageGroup, p = 0.80, list = FALSE)[, 1]
-  trx <- as.data.frame(baseline_ml[idx, complete_proteins])
-  tex <- as.data.frame(baseline_ml[-idx, complete_proteins])
-  sc  <- preProcess(trx, method = c("center", "scale"))
-  trx <- predict(sc, trx)
-  tex <- predict(sc, tex)
-  ytr <- baseline_ml$ageGroup[idx]
-  yte <- baseline_ml$ageGroup[-idx]
-  rf  <- randomForest(x = trx, y = ytr, ntree = 300)
+  idx <- createDataPartition(ml_data$ageGroup, p = 0.80, list = FALSE)[, 1]
+  trx <- as.data.frame(ml_data[idx, complete_proteins])
+  tex <- as.data.frame(ml_data[-idx, complete_proteins])
+  m   <- colMeans(trx)
+  s   <- apply(trx, 2, sd)
+  trx <- as.data.frame(scale(trx, center = m, scale = s))
+  tex <- as.data.frame(scale(tex, center = m, scale = s))
+  ytr <- ml_data$ageGroup[idx]
+  yte <- ml_data$ageGroup[-idx]
+  rf  <- randomForest(x = trx, y = ytr, ntree = 500)
   pr  <- predict(rf, tex, type = "prob")[, "Older Adult"]
   list(
     metrics = tibble(
@@ -1816,82 +1325,81 @@ rep_list <- map(1:100, function(r) {
 rep_res   <- map_dfr(rep_list, "metrics")
 rep_preds <- map_dfr(rep_list, "preds")
 
-cat("\nSamenvatting Random Forest over 100 herhaalde splits:\n")
-print(rep_res %>% summarise(across(c(auc, acc), list(mean = mean, sd = sd, min = min, max = max))))
+rep_res %>% summarise(across(c(auc, acc), list(mean = mean, sd = sd, min = min, max = max)))
+```
+```{r}
+roc_pool <- roc(response = rep_preds$truth, predictor = rep_preds$prob,
+                levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
 
-# Gepoolde ROC-curve over alle 100 splits + referentiecurve van primaire split
-roc_pool <- roc(
-  response  = rep_preds$truth,
-  predictor = rep_preds$prob,
-  levels    = c("Young Adult", "Older Adult"),
-  direction = "<",
-  quiet     = TRUE
-)
-roc_pool_df <- tibble(
-  fpr = 1 - roc_pool$specificities,
-  tpr = roc_pool$sensitivities
-) %>%
-  arrange(fpr, tpr) %>%
-  distinct()
+roc_to_df <- function(r) {
+  tibble(fpr = 1 - r$specificities, tpr = r$sensitivities) %>%
+    arrange(fpr, tpr) %>%
+    distinct()
+}
 
-roc_single_df <- tibble(
-  fpr = 1 - roc_obj$specificities,
-  tpr = roc_obj$sensitivities
-) %>%
-  arrange(fpr, tpr) %>%
-  distinct()
+roc_pool_df  <- roc_to_df(roc_pool)
+roc_rf_df    <- roc_to_df(roc_rf)
+roc_lasso_df <- roc_to_df(roc_lasso)
+```
 
-# 6. Panel A: Vloeiende ROC-curve (100 splits) + primaire testset (n = 18)
+### Stap I: Visualisatie 
+
+Panel A toont de ROC-curves van beide modellen op de primaire testset, plus de gepoolde curve van het random forest over de 100 splits. Panel B toont de belangrijkste eiwitten van het random forest.
+
+```{r}
+lab_pool  <- sprintf("RF, 100 splits (mean AUC %.3f)", mean(rep_res$auc))
+lab_rf    <- sprintf("RF, primary split (AUC %.3f)", auc_rf)
+lab_lasso <- sprintf("LASSO, primary split (AUC %.3f)", auc_lasso)
+cols <- setNames(c("#D96B27", "#E69F00", "#2B5C8F"), c(lab_pool, lab_rf, lab_lasso))
+
 pA <- ggplot() +
   geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "grey60", linewidth = 0.6) +
-  geom_step(data = roc_single_df, aes(fpr, tpr), colour = "#E69F00", alpha = 0.45, linewidth = 0.8) +
-  geom_path(data = roc_pool_df, aes(fpr, tpr), colour = "#D96B27", linewidth = 1.3) +
+  geom_path(data = roc_pool_df,  aes(fpr, tpr, colour = lab_pool),  linewidth = 1.3) +
+  geom_step(data = roc_rf_df,    aes(fpr, tpr, colour = lab_rf),    linewidth = 0.8) +
+  geom_step(data = roc_lasso_df, aes(fpr, tpr, colour = lab_lasso), linewidth = 0.8) +
+  scale_colour_manual(values = cols, name = NULL) +
   scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
   scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
-  labs(
-    title = "ROC curve (100 repeated splits, N = 96)",
-    subtitle = sprintf("Mean AUC = %.3f (SD = %.3f) | Primary split (n = 18): %.3f",
-                       mean(rep_res$auc), sd(rep_res$auc), auc_val),
-    x = "1 - Specificity (False Positive Rate)",
-    y = "Sensitivity (True Positive Rate)"
-  ) +
+  labs(title = "ROC curves",
+       subtitle = sprintf("Mean AUC over 100 splits: %.3f (SD = %.3f)", mean(rep_res$auc), sd(rep_res$auc)),
+       x = "1 - Specificity (False Positive Rate)",
+       y = "Sensitivity (True Positive Rate)") +
   theme_classic(base_size = 11) +
-  theme(
-    plot.title = element_text(face = "bold", size = 10.5),
-    plot.subtitle = element_text(size = 8.5, colour = "grey25"),
-    plot.margin = ggplot2::margin(t = 6, r = 18, b = 6, l = 6)
-  )
+  theme(plot.title = element_text(face = "bold", size = 10.5),
+        plot.subtitle = element_text(size = 8.5, colour = "grey25"),
+        legend.position = "bottom", legend.direction = "vertical",
+        legend.text = element_text(size = 8))
 
-# 7. Panel B: Top 20 eiwitten (Mean Decrease Gini)
-imp_mat <- importance(rf_model)
-imp_df <- tibble(
-  protein = rownames(imp_mat),
-  gini    = imp_mat[, "MeanDecreaseGini"]
-) %>%
-  arrange(desc(gini)) %>%
+pB <- imp_all %>%
   slice_head(n = 20) %>%
-  mutate(protein = fct_reorder(protein, gini))
-
-pB <- ggplot(imp_df, aes(gini, protein)) +
+  ggplot(aes(x = gini, y = reorder(protein, gini))) +
   geom_col(fill = "#2B5C8F", width = 0.72) +
-  labs(
-    title = "Top 20 predictive proteins",
-    subtitle = "Mean Decrease Gini (Random Forest)",
-    x = "Mean Decrease Gini",
-    y = NULL
-  ) +
+  labs(title = "Top 20 predictive proteins",
+       subtitle = "Mean Decrease Gini (Random Forest)",
+       x = "Mean Decrease Gini", y = NULL) +
   theme_classic(base_size = 11) +
-  theme(
-    plot.title = element_text(face = "bold", size = 10.5),
-    plot.subtitle = element_text(size = 8.5, colour = "grey25"),
-    axis.text.y = element_text(size = 8.5),
-    plot.margin = ggplot2::margin(t = 6, r = 6, b = 6, l = 10)
-  )
+  theme(plot.title = element_text(face = "bold", size = 10.5),
+        plot.subtitle = element_text(size = 8.5, colour = "grey25"),
+        axis.text.y = element_text(size = 8.5))
 
-# 8. Samenvoegen en opslaan als Figure 4A-B
 fig_part4 <- (pA | pB) +
   plot_layout(widths = c(1.05, 1.1)) +
   plot_annotation(tag_levels = "A")
 
 print(fig_part4)
-ggsave("fig_part4_rf.png", fig_part4, width = 9.5, height = 4.3, dpi = 300)
+ggsave("fig_part4_rf_lasso.png", fig_part4, width = 7.5, height = 4.6, dpi = 300)
+```
+CONCLUSIE PART 4
+
+### Conclusie Part 4
+
+Plasma-eiwitten kunnen jonge en oudere volwassenen goed van elkaar onderscheiden. Een random forest op alle 1.316 eiwitten classificeerde 17 van de 18 testpersonen correct (AUC 0,975; 95%-BI 0,917–1,000), en een LASSO-model met een beperkt aantal eiwitten classificeerde alle 18 correct. Omdat de testset klein is en de betrouwbaarheidsintervallen overlappen, kunnen we niet besluiten dat het ene model beter is. Belangrijke voorspellers zoals CXCL17, EDA2R, LTBP2 en GDF15 komen ook uit Part 3 naar voren. De resultaten zijn gebaseerd op twee extreme leeftijdsgroepen en één cohort zonder externe validatie, en tonen een associatie, geen causaliteit.
+
+Omdat de testset slechts 18 personen bevat, zijn de betrouwbaarheidsintervallen breed en kunnen we niet besluiten dat het ene model beter is dan het andere.
+
+BEPERKINGEN 
+
+- **Kleine steekproef:** slechts 96 personen en een testset van 18, waardoor de betrouwbaarheidsintervallen breed zijn en één fout de accuracy al met ongeveer 5,6 procentpunt verandert.
+- **Twee extreme groepen:** jong versus oud zonder middengroep maakt classificatie makkelijker dan leeftijd zelf voorspellen.
+- **Batch:** batch hangt deels samen met leeftijdsgroep en de ML-data zijn niet batch-gecorrigeerd. De batchcorrectie uit Part 1 gebruikte de leeftijdsgroep en zou informatie over de uitkomst lekken.
+- **Geen externe validatie:** de modellen zijn niet getest in een onafhankelijk cohort, dus de generaliseerbaarheid is onbekend.
