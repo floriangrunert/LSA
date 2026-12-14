@@ -183,7 +183,7 @@ ggplot(top18, aes(x = reorder(Variable, Missing_Percentage),
                   y = Missing_Percentage)) +
   geom_col(fill = "seagreen") +
   coord_flip() +
-  labs(title = "De 18 types of protein with the most missing values",
+  labs(title = "The 18 types of protein with the most missing values",
        x = "Protein", y = "% Missing values") +
   theme_bw()
 ```
@@ -258,7 +258,7 @@ summary(protein_anno_clean$pct_below_lod)
 table(protein_anno_clean$pct_below_lod > 50)
 
 lod_summary <- data.frame(
-  categorie = c("≤ 50% onder LOD", "> 50% onder LOD"),
+  categorie = c("≤ 50% below LOD", "> 50% below LOD"),
   aantal = c(
     sum(protein_anno_clean$pct_below_lod <= 50),
     sum(protein_anno_clean$pct_below_lod > 50)
@@ -275,9 +275,9 @@ ggplot(lod_summary,
     values = c("#2E8B57", "#B22222")
   ) +
   labs(
-    title = "Aantal eiwitten boven en onder de LOD-drempel",
+    title = "Number of proteins above and below the LOD threshold",
     x = "",
-    y = "Aantal eiwitten"
+    y = "Number of proteins"
   ) +
   theme(legend.position = "none")
 ```
@@ -366,9 +366,9 @@ ggplot(plot_data, aes(x = NPX)) +
   facet_wrap(~Protein, ncol = 5) +
   theme_bw() +
   labs(
-    title = "Verdeling van 20 willekeurig geselecteerde eiwitten",
-    x = "NPX-waarde",
-    y = "Frequentie"
+    title = "Distribution of 20 randomly selected proteins",
+    x = "NPX-value",
+    y = "Frequency"
   )
 ```
 
@@ -408,38 +408,38 @@ library(limma)
 library(ggplot2)
 
 
-# 1. Expressie: sample_kit_id naar rijnamen, rest numerieke matrix (samples x proteïnen)
+# 1. Expression: sample_kit_id as row names, the rest as a numeric matrix (samples × proteins)
 expr_mat <- as.data.frame(protein_filtered)
 rownames(expr_mat) <- expr_mat$sample_kit_id
 expr_mat$sample_kit_id <- NULL
 expr_mat <- as.matrix(expr_mat)
 mode(expr_mat) <- "numeric"
 
-# 2. Metadata in dezelfde volgorde als de samples
+# 2. Metadata in the same order as the samples
 metadata_pca <- as.data.frame(data_clean)
 metadata_pca <- metadata_pca[match(rownames(expr_mat), metadata_pca$sample_kit_id), ]
 stopifnot(!anyNA(metadata_pca$sample_kit_id),
           all(rownames(expr_mat) == metadata_pca$sample_kit_id))
 
-# 3. Batchvariabele (check eerst of er meer dan 1 niveau is)
+# 3. Batch variable (first check if there is more than one level)
 table(metadata_pca$olink_batch_id)
 table(metadata_pca$olink_plate_id)
 
 batch <- as.factor(metadata_pca$olink_batch_id)
-# Heeft olink_batch_id maar 1 niveau? Gebruik dan de plaat:
-# batch <- as.factor(metadata_pca$olink_plate_id)
+# Does olink_batch_id have only one level? If so, use the plate:
+# batch <- as.factor(metadata_pca$olink_plate_id) 
 stopifnot(nlevels(batch) > 1)
 
-# 4. Te beschermen biologie (NA's in deze kolommen eerst controleren)
+# 4. Biology to be protected (check the NAs in these columns first)
 colSums(is.na(metadata_pca[, c("subject.ageGroup", "subject.biologicalSex", "sample.visitName")]))
 design <- model.matrix(~ subject.ageGroup + subject.biologicalSex + sample.visitName,
                        data = metadata_pca)
 
-# 5. Batchcorrectie (limma wil proteïnen x samples -> t())
+# 5. Batchcorrection (limma wil proteins x samples -> t())
 expr_corr <- removeBatchEffect(t(expr_mat), batch = batch, design = design)
 expr_corr <- t(expr_corr)   # terug samples x proteïnen
 
-# 6. PCA voor en na
+# 6. PCA before and after
 run_pca <- function(m) {
   m <- m[, colSums(is.na(m)) == 0 & apply(m, 2, sd) > 0]
   prcomp(m, center = TRUE, scale. = TRUE)
@@ -459,8 +459,8 @@ plot_pca <- function(p, titel) {
          colour = "Batch")
 }
 
-plot_pca(pca_voor, "PCA volgens Olink batch (voor correctie)")
-plot_pca(pca_na,   "PCA volgens Olink batch (na correctie)")
+plot_pca(pca_voor, "PCA according to Olink batch (before correction)")
+plot_pca(pca_na, "PCA according to Olink batch (after correction)")
 ```
 The PCA shows partial clustering by Olink batch. This suggests that batch effects may contribute to some of the variation in the proteomics data. After correction, the batches are better mixed, confirming that some of the variation is technical.
 
@@ -495,10 +495,10 @@ After preprocessing, a final quality control check was performed. Duplicate assa
 ```{r}
 protein_values <- select(protein_filtered, -sample_kit_id)
 
-cat("Aantal stalen:", nrow(protein_values), "\n")
-cat("Aantal eiwitten:", ncol(protein_values), "\n")
-cat("Aantal ontbrekende waarden:", sum(is.na(protein_values)), "\n")
-cat("Percentage ontbrekend:", round(mean(is.na(protein_values)) * 100, 2), "%\n")
+cat("Number of samples:", nrow(protein_values), "\n")
+cat("Neumber of proteins:", ncol(protein_values), "\n")
+cat("Number of missing values:", sum(is.na(protein_values)), "\n")
+cat("Percentage missing:", round(mean(is.na(protein_values)) * 100, 2), "%\n")
 ```
 After quality control and filtering, 867 samples and 1,322 proteins remained for further analysis. 0.21% of the values are still missing, so the dataset is ready for downstream analysis.
 
@@ -535,7 +535,7 @@ library(patchwork)
 
 # STAP 1: Link data and create df_baseline --> 1 sample per patient
 ```{r}
-# STAP 1: Koppelen data en df_baseline aanmaken --> 1 baseline sample per patiënt 
+# STAP 1: Link data and create df_baseline --> 1 baseline sample per patient
 
 chosen_protein <- "CGA"
 
@@ -769,24 +769,24 @@ Baseline was defined as all samples with `sample.daysSinceFirstVisit = 0`. This 
 ```{r}
 library(tidyverse)
 
-# 1. Filter op 96 onafhankelijke baseline-stalen (1 staal per donor op dag 0)
+# 1. Filter based on 96 independent baseline samples (1 sample per donor on day 0)
 baseline_samples <- sample_data %>%
   filter(sample.daysSinceFirstVisit == 0) %>%
   distinct(subject.subjectGuid, .keep_all = TRUE)
 
 nrow(baseline_samples)
 
-# 2. Visualiseer de verdeling van Young Adults vs. Older Adults
+# 2. Visualize the distribution of young adults versus older adults
 ggplot(baseline_samples, aes(x = subject.ageGroup, fill = subject.ageGroup)) +
   geom_bar(width = 0.5, show.legend = FALSE) +
   geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.5, fontface = "bold") +
   scale_fill_manual(values = c("Young Adult" = "#377eb8", "Older Adult" = "#e41a1c")) +
   theme_minimal() +
   labs(
-    title = "Demografie van de Baseline Studiepopulatie (N = 96)",
-    subtitle = "Aantal unieke proefpersonen per leeftijdsgroep op baseline",
-    x = "Leeftijdsgroep",
-    y = "Aantal unieke proefpersonen"
+    title = "Demographics of the Baseline Study Population (N = 96)",
+    subtitle = "Number of unique subjects per age group at baseline",
+    x = "Age group",
+    y = "Number of unique donors"
   ) +
   ylim(0, 60) +
   theme(plot.title = element_text(face = "bold"))
@@ -810,7 +810,7 @@ For each of the proteins tested in Step B, we fitted a multiple linear regressio
 Counterfactor correction for batch, sex, and CMV status.
 
 ```{r}
-# 1. Koppel de gefilterde eiwitmatrix op baseline aan de metadata (long format)
+# 1. Link the filtered protein matrix at baseline to the metadata (long format)
 df_baseline_long <- protein_filtered %>%
   filter(sample_kit_id %in% baseline_samples$sample_kit_id) %>%
   pivot_longer(
@@ -830,7 +830,7 @@ df_baseline_long <- protein_filtered %>%
     by = "sample_kit_id"
   )
 
-# 2. Fit meervoudig lineair model per eiwit & haal Log2FC en p-waarde op voor leeftijd
+# 2. Fit a multiple linear model for each protein and retrieve the Log2FC and p-value for age
 regression_results <- data.frame(
   protein = character(),
   log2FC = numeric(),
@@ -885,24 +885,24 @@ When conducting more than 1,300 independent hypothesis tests simultaneously, a s
 To prevent this, we apply the Benjamini-Hochberg (BH) procedure to the p-values of the age coefficient. This allows us to control the False Discovery Rate (FDR), meaning that the expected proportion of false discoveries among the significant results remains below 5%.
 
 ```{r}
-# Corrigeer voor multiple testing met Benjamini-Hochberg FDR
+# Correct for multiple testing with Benjamini-Hochberg FDR
 
 regression_results$p_adj <- p.adjust(
   regression_results$p_value,
   method = "BH"
 )
 
-# Bekijk de eerste resultaten
+# check first results
 head(regression_results)
 
-#Hoeveel significante eiwitten
+#How many significant results
 sum(regression_results$p_adj < 0.05)
 ```
 ### STEP E: CHECKING ASSUMPTIONS
 The assumptions of linear regression were verified using residual plots and QQ plots for a representative model.
 To verify this, we select one representative protein (we choose GDF15, which was used in Part 2).
 ```{r}
-#1.Dataset voor model
+#1.Dataset for model
 gdf15_data <- protein_filtered %>%
   select(sample_kit_id, GDF15) %>%
   inner_join(
@@ -917,7 +917,7 @@ gdf15_data <- protein_filtered %>%
     by = "sample_kit_id"
   )
 
-#2. GDF15 wordt gebruikt als representatief eiwit
+#2. GDF15 used as a representative protein
 
 fit_gdf15 <- lm(
   GDF15 ~ subject.ageGroup +
@@ -959,7 +959,7 @@ Limitation: The assumptions were checked only for GDF15 and not for each of the 
 
 ###STEP F: VISUALIZATION
 ```{r}
-# Significantie-label toevoegen
+# Adding significance label
 
 regression_results <- regression_results %>%
   mutate(
@@ -970,7 +970,7 @@ regression_results <- regression_results %>%
     )
   )
 
-#Volcano plot maken
+#Volcano plot 
 ggplot(
   regression_results,
   aes(
@@ -995,8 +995,8 @@ ggplot(
   ) +
   theme_bw() +
   labs(
-    title = "Differentiële eiwitexpressie tussen jonge en oudere volwassenen",
-    subtitle = "Lineaire regressie gecorrigeerd voor batch, geslacht en CMV-status",
+    title = "Differences in Protein Expression Between Young and Older Adults",
+    subtitle = "Linear regression adjusted for batch, sex, and CMV status",
     x = "Log2 Fold Change (Older Adult - Young Adult)",
     y = "-log10(FDR)",
     colour = ""
@@ -1034,9 +1034,9 @@ ggplot(
     guide = "none"
   ) +
   labs(
-    title = "Top 10 meest significante eiwitten",
-    subtitle = "Verschil tussen oudere en jonge volwassenen",
-    x = "Eiwit",
+    title = "Top 10 most significant proteins",
+    subtitle = "Difference Between Older and Young Adults",
+    x = "Protein",
     y = "Log2 Fold Change (Older - Young)"
   )
 ```
