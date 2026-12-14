@@ -1,5 +1,5 @@
 ---
-title: "Groupsproject - Dataset 1: Olink-age"
+title: "Group project - Dataset 1: Olink-age"
 output:
   word_document: default
   html_document: default
@@ -16,14 +16,13 @@ knitr::opts_chunk$set(echo = TRUE)
 ##PART 1: Explore, preprocess and quality-control the data
 
 ## R Markdown
-Data inlezen
 read the csv files
 ```{r cars}
-#Benodige pakketten inladen
+#Loading the required packages
 library(tidyverse)
 
 
-#Data inlezen
+#Reading the data 
 sample_data <- read_csv("../Data/sample_metadata.csv")
 protein_raw <-read_csv("../Data/proteins_npx_raw.csv")
 protein_anno <- read_csv("../Data/protein_annotation.csv")
@@ -33,43 +32,43 @@ head(protein_raw, 5)
 head(protein_anno, 5)
 
 ```
-###STAP A: DATASTRUCTUUR EN VARIABELE-TYPEN VERKENNEN
+###STAP A:  EXPLORING DATA STRUCTURES AND VARIABLE TYPES
 
 ```{r data-dimensions}
-#1.Dimensies van de datasets controleren 
+#1.Checking the dimensions of the datasets
 dim(sample_data)
 dim(protein_raw)
 dim(protein_anno)
 
-#2. Biologische steekproefverdeling
-table(sample_data$subject.biologicalSex, dnn = "Geslacht") #aantal mannen en vrouwen
-table(sample_data$cmv_status, dnn = "CMV Status") #aantal proefpersonen positief voor CMV en negatief voor CMV
+#2. Biological sampling distribution
+table(sample_data$subject.biologicalSex, dnn = "Geslacht") #number of men and women
+table(sample_data$cmv_status, dnn = "CMV Status") #Number of subjects who tested positive for CMV and those who tested negative for CMV
 table(sample_data$subject.ageGroup, dnn = "Leeftijdsgroep")#hoeveel proefpersonen in jonge vs oudere leeftijdsgroup
 
-#3.datatypes inspecteren
+#3.inspecting datatypes
 str(sample_data)
 str(protein_raw)
 str(protein_anno)
 
-#4.Kwaliteitscontrole: controleren of alle stalen een unieke ID hebben (geen NA's)
+#4.Quality Control: Verify that all samples have a unique ID (no “NA” entries)
 sum(is.na(sample_data$sample_kit_id))
 sum(is.na(protein_raw$sample_kit_id))
 
 ```
 Krijgen 2x 0 als antwoord bij kwaliteitscontrole. Dit wilt zeggen dat er geen "anonieme" stalen of kwijtgeraakte IDs zijn (NA's). Dit wilt zeggen dat we de 2 datasets veilig aan elkaar kunnen linken.
 
-##STAP B: Missing values bekijken
+##STAP B: Viewing missing values 
 
 1. METADATA
 Missing-values in kaart brengen
 ```{r missing-meta}
-#Aantal missing values (globaal)
+#Number of missing values (overall)
 colSums(is.na(sample_data))
-sum(is.na(sample_data)) #Totaal aantal NA's in de hele tabel
-mean(is.na(sample_data))*100 #Algemene percentage lege cellen
+sum(is.na(sample_data)) #Total number of NAs in the entire table
+mean(is.na(sample_data))*100 #Overall percentage of empty cells
 
 missing_metadata <- sample_data %>%
-  summarise(across(everything(), ~sum(is.na(.)))) %>%  ## betekenis of de functie across?
+  summarise(across(everything(), ~sum(is.na(.)))) %>%  
   pivot_longer(everything(), names_to = "Variable", values_to = "missing_values") %>%
   mutate(Missing_Percentage = (missing_values / nrow(sample_data)) * 100) %>%
   arrange(desc(Missing_Percentage))
@@ -95,25 +94,25 @@ ggplot(
   ) +
   theme_bw() +
   labs(
-    title = "Verdeling van ontbrekende waarden in metadata",
-    x = "% ontbrekende waarden",
-    y = "Aantal variabelen"
+    title = "Distribution of Missing Values in Metadata",
+    x = "% Missing values",
+    y = "Number of variables"
   )
 ```
 
 
-Op basis van de plot zien we dat meerdere metadata-variabelen meer dan 75% ontbrekende waarden hebben. Dergelijke variabelen leveren weinig bruikbare informatie op en kunnen latere analyses verstoren. Daarom werden deze variabelen uitgesloten.
+Based on the plot, we can see that several metadata variables have more than 75% missing values. Such variables provide little useful information and can skew subsequent analyses. Therefore, these variables were excluded.
 
 ```{r}
-# Verwijder metadata-variabelen met meer dan 75% ontbrekende waarden
-# Maak een opgeschoonde versie van de metadata
+# Remove metadata variables with more than 75% missing values
+# Create a cleaned version of the metadata
 data_clean <- sample_data %>%
   select(where(~ mean(is.na(.)) <= 0.75))
 ```
 
-Bij verschillende klinische bloedmetingen werd telkens hetzelfde aantal ontbrekende waarden (10) waargenomen. Daarom werd nagegaan of deze missing values afkomstig waren van dezelfde stalen.
+In various clinical blood tests, the same number of missing values (10) was observed each time. Therefore, an investigation was conducted to determine whether these missing values came from the same samples.
 ```{r}
-# Variabelen waarvoor exact 10 missende waarden werden gevonden
+# Variables for which exactly 10 missing values were found
 blood_vars <- c(
   "bc.wbc",
   "bc.hemoglobin",
@@ -122,7 +121,7 @@ blood_vars <- c(
   "lip.cholesterol_total"
 )
 
-# Stalen met minstens één ontbrekende bloedmeting
+# Samples with at least one missing blood test result
 missing_samples <- sample_data %>%
   filter(if_any(all_of(blood_vars), is.na)) %>%
   select(sample_kit_id, all_of(blood_vars))
@@ -131,14 +130,14 @@ nrow(missing_samples)
 
 missing_samples
 ```
-Hieruit blijkt dat telkens dezelfde 10 proefpersonen verantwoordelijk zijn voor de ontbrekende bloedmetingen. Dit wijst erop dat de missing values niet willekeurig verspreid zijn over de dataset, maar een systematisch patroon vertonen. Mogelijk werden voor deze stalen geen klinische bloedanalyses uitgevoerd of waren de resultaten niet beschikbaar. Omdat voor deze stalen wel proteomicsgegevens aanwezig zijn, werden ze niet uit de dataset verwijderd.
+This shows that the same 10 subjects are responsible for the missing blood measurements in each instance. This suggests that the missing values are not randomly distributed across the dataset but exhibit a systematic pattern. It is possible that no clinical blood analyses were performed for these samples or that the results were not available. Because proteomics data are available for these samples, they were not removed from the dataset.
 
 2.PROTEIN-RAW
 ```{r missing-meta-globaal}
-#Aantal missing values (globaal)
+#Nimber of missing values (overall)
 colSums(is.na(protein_raw))
-sum(is.na(protein_raw)) #Totaal aantal NA's in de hele tabel
-mean(is.na(protein_raw))*100 #Algemene percentage lege cellen
+sum(is.na(protein_raw)) #Total number of NAs in the entire table
+mean(is.na(protein_raw))*100 #Overall percentage of empty cells
 ```
 Missing values
 ```{r}
@@ -170,9 +169,9 @@ ggplot(
   ) +
   theme_bw() +
   labs(
-    title = "Verdeling van ontbrekende waarden per proteïne",
-    x = "% ontbrekende waarden",
-    y = "Aantal proteïnen"
+    title = "Distribution of Missing Values by Protein",
+    x = "% Missing values",
+    y = "Number of proteins"
   )
 ```
 ```{r}
@@ -184,30 +183,30 @@ ggplot(top18, aes(x = reorder(Variable, Missing_Percentage),
                   y = Missing_Percentage)) +
   geom_col(fill = "seagreen") +
   coord_flip() +
-  labs(title = "De 18 eiwitten met de meeste ontbrekende waarden",
-       x = "Eiwit", y = "% ontbrekende waarden") +
+  labs(title = "De 18 types of protein with the most missing values",
+       x = "Protein", y = "% Missing values") +
   theme_bw()
 ```
-Op basis van de plot zien we dat 9 eiwitten meer dan 80% ontbrekende waarden hebben, en nog eens 9 eiwitten ongeveer 18%. De twee groepen vullen elkaar exact aan (82% + 18% = 100%), wat erop wijst dat het om dezelfde assay gaat die onder een oude en een nieuwe genaam is opgeslagen. We verwijderen deze eiwitten daarom niet, maar voegen de duplicaten samen in stap C. Daardoor gaat er geen informatie verloren.
+Based on the plot, we see that 9 proteins have more than 80% missing values, and another 9 proteins have approximately 18%. The two groups add up exactly (82% + 18% = 100%), which suggests that these are the same assay saved under an old and a new name. Therefore, we will not remove these proteins, but will merge the duplicates in step C. This ensures that no information is lost.
 
-###STAP C: dubbele assays zoeken 
-In de annotatietabel controleren we of er eiwitten zijn die via de variabele same_assay_as aan dezelfde Olink-assay gekoppeld zijn. Dergelijke eiwitten vertegenwoordigen hetzelfde onderliggende meetsignaal en kunnen leiden tot redundante informatie in de dataset.
+###STAP C: Search for duplicate assays
+In the annotation table, we check whether there are any proteins linked to the same Olink assay via the `same_assay_as` variable. Such proteins represent the same underlying measurement signal and can lead to redundant information in the dataset.
 ```{r}
-# Zoek eiwitten die gekoppeld zijn aan dezelfde assay
+# Find proteins that are linked to the same assay
 duplicate_assays <- protein_anno %>%
   filter(!is.na(same_assay_as))
 
-# Bekijk hoeveel er zijn
+# See how many there are
 nrow(duplicate_assays)
 
-# Bekijk welke eiwitten het zijn
+# See which proteins they are
 duplicate_assays %>%
   select(protein, same_assay_as)
 ```
 
-Er werden 18 eiwitten geïdentificeerd in de kolom same_assay_as, overeenkomend met 9 unieke duplicate assay-paren. Deze zullen we in de volgende stap samenvoegen omdat ze eigenlijk dezelfde meting voorstellen.
+Eighteen proteins were identified in the “same_assay_as” column, corresponding to 9 unique pairs of duplicate assays. We will merge these in the next step because they actually represent the same measurement.
 
-Samenvoegen van de duplicates
+Merging the duplicates
 ```{r}
 pairs_df <- protein_anno %>%
   filter(!is.na(same_assay_as)) %>%
@@ -227,32 +226,32 @@ for (i in seq_len(nrow(pairs_df))) {
 
   protein_clean[[old_col]] <- NULL
 }
-#Checken of we 9 eiwitkolommen minder hebben
+#Check to see if we have 9 fewer protein columns
 dim(protein_raw)
 dim(protein_clean)
 ```
 
-Na het aanpassen van de eiwitmatrix, moet de annotatiematrix ook worden aangepast. 
+After modifying the protein matrix, the annotation matrix must also be modified.
 ```{r}
 protein_anno_clean <- protein_anno %>%
   filter(!protein %in% pairs_df$same_assay_as)
 ```
 
-Nu willen we nagaan of dit effectief een verbetering is. We checken de missing values opnieuw. 
+Now we want to determine whether this is actually an improvement. We'll check the missing values again.
 ```{r}
-# Totaal aantal missende waarden
+# Number of missing values
 sum(is.na(protein_clean))
 
-# Percentage missende waarden
+# % missing values
 mean(is.na(protein_clean)) * 100
 ```
 
-Dit wilt zeggen dat 0,21% van alle waarden ontbreken. Na het samenvoegen van de duplicate assay-paren werd de missingness opnieuw geëvalueerd. Er bleven 2683 ontbrekende waarden over, wat overeenkomt met slechts 0,21% van alle metingen. Dit wijst erop dat de dataset na preprocessing slechts een zeer beperkt aantal ontbrekende waarden bevat.
+This means that 0.21% of all values are missing. After merging the duplicate assay pairs, the missingness was re-evaluated. There were 2,683 missing values remaining, which corresponds to only 0.21% of all measurements. This indicates that, after preprocessing, the dataset contains only a very limited number of missing values.
 
 
-###STAP D: Eiwitten onder de detectielimiet (LOD)
+###STEP D: Proteins Below the Limit of Detection (LOD)
 
-Om de kwaliteit van de eiwitmetingen te evalueren, werd voor elk eiwit het percentage waarden onder de detectielimiet (Limit of Detection, LOD) onderzocht. Eiwitten waarvoor een groot deel van de metingen onder de detectielimiet ligt, bevatten mogelijk onvoldoende betrouwbare informatie voor verdere analyses.
+To evaluate the quality of the protein measurements, the percentage of values below the limit of detection (LOD) was examined for each protein. Proteins for which a large proportion of the measurements fall below the limit of detection may not contain sufficient reliable information
 ```{r}
 summary(protein_anno_clean$pct_below_lod)
 
@@ -283,7 +282,7 @@ ggplot(lod_summary,
   theme(legend.position = "none")
 ```
 
-Eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd. Voor deze eiwitten kon de meerderheid van de metingen niet betrouwbaar worden gekwantificeerd, waardoor ze weinig bruikbare informatie bevatten voor verdere analyses.
+Proteins with more than 50% of their values below the detection limit were removed. For these proteins, the majority of the measurements could not be reliably quantified, meaning they provided little useful information for further analysis.
 ```{r}
 #Eiwitten met >50% metingen onder LOD verwijderen
 protein_above_lod <- protein_anno_clean$protein[
@@ -297,7 +296,7 @@ protein_filtered <- protein_clean %>%
 ncol(protein_filtered)
 
 ```
-In totaal werden 150 eiwitten verwijderd omdat meer dan 50% van hun metingen onder de detectielimiet lag. Na deze filtering bleven 1322 eiwitten beschikbaar voor verdere analyses.
+A total of 150 proteins were removed because more than 50% of their measurements were below the detection limit. After this filtering, 1,322 proteins remained available for further analysis.
 
 ###STAP E: Onmogelijke data verwijderen
 
@@ -323,9 +322,9 @@ negative_counts <- sapply(
 negative_counts[negative_counts > 0]
 
 ```
-Er werden geen negatieve waarden gevonden. Wel werden 2 nulwaarden voor BMI (am.bmi) en 6 nulwaarden voor lichaamsgewicht (am.weight) vastgesteld. Omdat een BMI of lichaamsgewicht van nul biologisch onmogelijk is, werden deze waarden vervangen door NA.
+No negative values were found. However, 2 zero values were identified for BMI (am.bmi) and 6 zero values for body weight (am.weight). Because a BMI or body weight of zero is biologically impossible, these values were replaced with NA.
 
-Correctie van onmogelijke data
+Correction of impossible data
 ```{r}
 data_clean <- data_clean %>%
   mutate(
@@ -337,9 +336,11 @@ summary(data_clean$am.bmi)
 summary(data_clean$am.weight)
 ```
 
-###STEP F: NOOD AAN TRANSFORMATIE EVALUEREN?
+###STEP F: EVALUATE THE NEED FOR TRANSFORMATION?
 
-Vooraleer verdere multivariate analyses uit te voeren, werd onderzocht of een bijkomende transformatie van de eiwitexpressiewaarden noodzakelijk was. Olink NPX-waarden worden standaard gerapporteerd op een log2-schaal. Om dit na te gaan, werden de verdelingen van een willekeurige selectie eiwitten gevisualiseerd.
+Before performing further multivariate analyses, we investigated whether an additional transformation of the protein expression values was necessary. Olink NPX values are reported on a log2 scale by default. To assess this, we visualized the distributions of a random selection of proteins.
+
+Correction of invalid data
 ```{r}
 set.seed(123)
 
@@ -371,12 +372,12 @@ ggplot(plot_data, aes(x = NPX)) +
   )
 ```
 
-De meeste geselecteerde eiwitten vertonen een relatief symmetrische verdeling zonder uitgesproken rechtsscheefheid. Dit patroon is consistent met reeds log2-getransformeerde data. Daarom werd geen bijkomende log-transformatie toegepast.
+Most of the selected proteins exhibit a relatively symmetrical distribution without pronounced right-skewness. This pattern is consistent with data that have already been log2-transformed. Therefore, no additional log transformation was applied.
 
 
 ###STEP G: OUTLIERS
 
-Tot slot werd gecontroleerd op mogelijke uitschieters (outliers) in de eiwitexpressiegegevens. Outliers werden geïdentificeerd aan de hand van de IQR-regel (1,5 × IQR). Omdat extreme eiwitwaarden ook een biologische oorzaak kunnen hebben, werden deze observaties niet automatisch verwijderd.
+Finally, the protein expression data were checked for possible outliers. Outliers were identified using the IQR rule (1.5 × IQR). Because extreme protein values may also have a biological cause, these observations were not automatically removed.
 ```{r}
 protein_numeric <- protein_filtered %>%
   select(-sample_kit_id)
@@ -394,14 +395,14 @@ outliers <- lapply(protein_numeric, function(x) {
 })
 lengths(outliers)
 ```
-Hoewel enkele potentiële outliers werden geïdentificeerd met de IQR-regel, werden deze niet verwijderd. De verdelingen van de eiwitten suggereerden dat deze waarden eerder biologisch dan technisch van aard zijn.
+Although a few potential outliers were identified using the IQR rule, they were not removed. The distributions of the proteins suggested that these values were biological rather than technical in nature.
 
 
-###STEP H: Principal Component Analysis (PCA) en batch-effect analyse
+###STEP H: Principal Component Analysis (PCA) and Batch Effect Analysis
 
-Om de globale structuur van de dataset te onderzoeken, werd een Principal Component Analysis (PCA) uitgevoerd. PCA laat toe om na te gaan of samples spontaan clusteren op basis van biologische kenmerken (zoals leeftijdsgroep en CMV-status) of technische factoren (zoals Olink batch of plate ID).
+To examine the overall structure of the dataset, a Principal Component Analysis (PCA) was performed. PCA allows us to determine whether samples spontaneously cluster based on biological characteristics (such as age group and CMV status) or technical factors (such as Olink batch or plate ID).
 
-PCA OP BATCH EFFECT
+PCA ON BATCH EFFECT
 ```{r}
 library(limma)
 library(ggplot2)
@@ -461,9 +462,9 @@ plot_pca <- function(p, titel) {
 plot_pca(pca_voor, "PCA volgens Olink batch (voor correctie)")
 plot_pca(pca_na,   "PCA volgens Olink batch (na correctie)")
 ```
-De PCA toont een gedeeltelijke clustering volgens Olink-batch. Dit suggereert dat batch-effecten mogelijk bijdragen aan een deel van de variatie in de proteomicsdata. Na correctie zijn de batches beter gemengd, wat bevestigt dat een deel van de variatie technisch is.
+The PCA shows partial clustering by Olink batch. This suggests that batch effects may contribute to some of the variation in the proteomics data. After correction, the batches are better mixed, confirming that some of the variation is technical.
 
-PCA LEEFTIJD
+PCA AGE
 ````{r}
 ggplot(
   data.frame(
@@ -480,16 +481,16 @@ ggplot(
   geom_point(alpha = 0.7) +
   theme_bw()
 ````
-De leeftijdsgroepen vertonen aanzienlijke overlap. Hoewel een lichte tendens zichtbaar lijkt, worden beide groepen niet duidelijk van elkaar gescheiden.
+The age groups show significant overlap. Although a slight trend appears to be visible, the two groups are not clearly separated from one another.
 
 
-CONCLUSIE PCA:
-De PCA toont dat de stalen deels per batch clusteren, wat wijst op een technisch batch-effect. Na correctie met removeBatchEffect zijn de batches beter gemengd. Deze gecorrigeerde data gebruiken we enkel om te visualiseren. In de statistische modellen (Part 2 en 3) werken we met de oorspronkelijke data en nemen we batch op als covariaat, zodat het leeftijdseffect wordt geschat bij gelijke batch.
+PCA CONCLUSION:
+The PCA shows that the samples cluster partly by batch, indicating a technical batch effect. After correction using `removeBatchEffect`, the batches are better mixed. We use these corrected data solely for visualization purposes. In the statistical models (Parts 2 and 3), we work with the original data and include batch as a covariate, so that the age effect is estimated for the same batch.
 
 
-###STAP I: Controle voor verdere analyse
+###STEP I: Quality Control for Further Analysis
 
-Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate assays werden samengevoegd, eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd en potentiële technische batch-effecten werden geëvalueerd via PCA. De distributie van de NPX-waarden bevestigde dat geen bijkomende log-transformatie nodig was
+After preprocessing, a final quality control check was performed. Duplicate assays were merged, proteins with more than 50% of values below the detection limit were removed, and potential technical batch effects were evaluated via PCA. The distribution of the NPX values confirmed that no additional log transformation was necessary
 
 ```{r}
 protein_values <- select(protein_filtered, -sample_kit_id)
@@ -499,28 +500,28 @@ cat("Aantal eiwitten:", ncol(protein_values), "\n")
 cat("Aantal ontbrekende waarden:", sum(is.na(protein_values)), "\n")
 cat("Percentage ontbrekend:", round(mean(is.na(protein_values)) * 100, 2), "%\n")
 ```
-Na kwaliteitscontrole en filtering bleven 867 stalen en 1322 eiwitten over voor verdere analyses. Er ontbreekt nog 0,21% van de waarden, dus de dataset is klaar voor downstream-analyses.
+After quality control and filtering, 867 samples and 1,322 proteins remained for further analysis. 0.21% of the values are still missing, so the dataset is ready for downstream analysis.
 
-CONCLUSIE: 
-Na de preprocessing werd een laatste kwaliteitscontrole uitgevoerd. Duplicate assays werden samengevoegd, eiwitten met meer dan 50% waarden onder de detectielimiet werden verwijderd en technische batch-effecten werden geëvalueerd via PCA. De distributie van de NPX-waarden bevestigde dat geen bijkomende log-transformatie nodig was. Batch wordt in de latere modellen als covariaat opgenomen.
+CONCLUSION:
+After preprocessing, a final quality control was performed. Duplicate assays were merged, proteins with more than 50% of values below the detection limit were removed, and technical batch effects were evaluated via PCA. The distribution of the NPX values confirmed that no additional log transformation was necessary. Batch will be included as a covariate in the subsequent models.
 
 ## Part 2
 
-**Onderzoeksvraag:**  
-"Stijgt de plasma-expressie van het verouderingseiwit CGA significant met de leeftijd van gezonde volwassenen op baseline, wanneer gecontroleerd wordt voor CMV-serostatus en biologisch geslacht?"
+**Research question:**
+“Does the plasma expression of the aging protein CGA increase significantly with age in healthy adults at baseline, when adjusted for CMV serostatus and biological sex?”
 
-**Hypothese:**
-- **H0:** Op baseline is er geen statistisch significant verband tussen leeftijd en de plasma-expressie van CGA (Beta = 0), gecorrigeerd voor CMV-serostatus en biologisch geslacht.
-- **H1:** Op baseline stijgt de plasma-expressie van GDF15 significant met de leeftijd (Beta > 0), onafhankelijk van CMV-serostatus en biologisch geslacht.
+**Hypothesis:**
+- **H0:** At baseline, there is no statistically significant association between age and plasma expression of CGA (Beta = 0), adjusted for CMV serostatus and biological sex.
+- **H1:** At baseline, plasma expression of GDF15 increases significantly with age (Beta > 0), independent of CMV serostatus and biological sex.
 
-**Variabelen:**
-- **Outcome (afhankelijke variabele):** `GDF15` (continue NPX-waarde op log2-schaal uit `protein_clean`).
-- **Hoofdpredictor:** Age Group (categorisch)
-- **Covariaten (confounders):** `cmv_status` (categorisch: Negative vs. Positive), `subject.biologicalSex` (categorisch: Female vs. Male) en batch effect (categorisch))
-- **Onafhankelijke eenheid:** Eén baseline-meting (vroegste pre-vaccinatie sample) per unieke donor (`subject.subjectGuid`,n = 96).
+**Variables:**
+- **Outcome (dependent variable):** `GDF15` (continuous NPX value on a log2 scale from `protein_clean`).
+- **Main predictor:** Age Group (categorical)
+- **Covariates (confounders):** `cmv_status` (categorical: Negative vs. Positive), `subject.biologicalSex` (categorical: Female vs. Male), and batch effect (categorical)
+- **Independent unit:** One baseline measurement (earliest pre-vaccination sample) per unique donor (`subject.subjectGuid`, n = 96).
 
-**Statistisch model:**  
-$$\text{CGA (NPX)} = \beta_0 + \beta_1 \cdot \text{Leeftijdsgroep} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Geslacht}+ \beta_4 \cdot \text{Batch} + \varepsilon$$
+**Statistical model:**
+$$\text{CGA (NPX)} = \beta_0 + \beta_1 \cdot \text{Age group} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Sex} + \beta_4 \cdot \text{Batch} + \varepsilon$$
 
 
 
@@ -532,7 +533,7 @@ library(patchwork)
 
 ```
 
-# STAP 1: Koppelen data en df_baseline aanmaken --> 1 sample per patient
+# STAP 1: Link data and create df_baseline --> 1 sample per patient
 ```{r}
 # STAP 1: Koppelen data en df_baseline aanmaken --> 1 baseline sample per patiënt 
 
@@ -573,7 +574,7 @@ df_baseline <- inner_join(
 
 ```
 
-# STAP 2: Multivariabel lineair regressiemodel fitten
+# STAP 2: Fitting a Multivariate Linear Regression Model
 ```{r}
 model_part2 <- lm(protein_npx ~ age_group + batch + cmv + sex, data = df_baseline)
 
@@ -591,18 +592,18 @@ model_no_age <- lm(protein_npx ~ batch + cmv + sex, data = df_baseline)
 cat("\n--- ANOVA: Toegevoegde waarde van age_group ---\n")
 print(anova(model_no_age, model_part2))
 ```
-(Intercept) (0,915): Dit is de gemiddelde beginwaarde van he
+(Intercept) (0.915): This is the average initial value of the
 
-Algemene modelpassing: Het model verklaart 59,9% van de variantie in plasma-CGA (Adjusted R^2 = 0,599, R^2 = 0,624, F(6,89) = 24,65, model p<2,2 * 10^-16).
+Overall model fit: The model explains 59.9% of the variance in plasma CGA (Adjusted R² = 0.599, R² = 0.624, F(6,89) = 24.65, model p < 2.2 × 10⁻¹⁶).
 
-Leeftijdsgroep (age_groupOlder Adult vs. Young Adult): Oudere volwassenen hebben gemiddeld +1,65 log2 NPX meer CGA (95%-BI: 1,25; 2,04]; t=8,31; p=1,00 X 10^-12). Omgerekend is dat een 3,14-voudige stijging (2^1,649 = 3,14), onafhankelijk van batch, CMV en geslacht. Ook de geneste ANOVA bevestigt dat age_group significant verklaarde variantie toevoegt (F(1, 89) = 69,06, p = 1,00 X 10^-12).   
+Age group (age_group: Older Adult vs. Young Adult): Older adults have, on average, +1.65 log₂ NPX more CGA (95% CI: 1.25; 2.04; t = 8.31; p = 1.00 × 10⁻¹²). This translates to a 3.14-fold increase (2^1.649 = 3.14), independent of batch, CMV, and sex. The nested ANOVA also confirms that age_group adds significant explained variance (F(1, 89) = 69.06, p = 1.00 × 10⁻¹²).
 
-Biologisch geslacht (sexMale vs. Female): Mannen hebben gemiddeld -1,21 log2 NPX minder CGA dan vrouwen (95%-BI: [-1,58; -0,85], p = 3,06 X 10^-9; 0,43-voudig, oftewel ca. 57% lager).
+Biological sex (sexMale vs. Female): On average, men have -1.21 log₂ NPX less CGA than women (95% CI: [-1.58; -0.85], p = 3.06 × 10⁻⁹; 0.43-fold, or approximately 57% lower).
 
-CMV-status (cmvPositive vs. Negative): Geen significant hoofdeffect (beta = +0,24 log_2 NPX, 95%-BI: [-0,12; 0,59], p = 0,188; 1,18-voudig).
+CMV status (cmvPositive vs. Negative): No significant main effect (beta = +0.24 log₂ NPX, 95% CI: [-0.12; 0.59], p = 0.188; 1.18-fold).
 
-Batch-effecten (batch t.o.v. referentie 20201752): batch20211036 (beta = +0,13, p = 0,584) en batch20211037 (beta = -0,01, p = 0,967) wijken niet af, maar batch20212223 ligt significant lager (beta = -1,29 X log2 NPX, 95%-BI: [-2,11; -0,47], p = 0,00244; 0,41-voudig). Door de scheve verdeling van leeftijdsgroepen over de batches (bv. 32 jong vs. 10 oud in 20201752) was correctie voor batch noodzakelijk.
-# STAP 3: Modelaannames en gevoeligheidsanalyses
+Batch effects (batch vs. reference 20201752): batch20211036 (beta = +0.13, p = 0.584) and batch20211037 (beta = -0.01, p = 0.967) do not differ, but batch20212223 is significantly lower (beta = -1.29 × log2 NPX, 95% CI: [-2.11; -0.47], p = 0.00244; 0.41-fold). Due to the skewed distribution of age groups across the batches (e.g., 32 young vs. 10 old in 20201752), correction for batch was necessary.
+# STEP 3: Model Assumptions and Sensitivity Analyses
 ```{r}
 # 3A. Multicollineariteit checken (VIF / GVIF^(1/(2*Df)) moet < 5 zijn)
 cat("\n--- Variance Inflation Factors (VIF) ---\n")
@@ -631,28 +632,27 @@ print(table(Batch = df_baseline$batch, AgeGroup = df_baseline$age_group))
 ```
 ## Analyses
 
-1. Multicollineariteit (VIF):Geen overlap tussen voorspellers
-Alle GVIF^(1/(2*Df))-waarden liggen vlak bij 1,0 (1,02 tot 1,13), ver onder de kritische grens van 2. age_group, batch, cmv en sex geven elk onafhankelijke informatie; je schatting van het leeftijdseffect wordt dus niet vertekend door onderlinge afhankelijkheid tussen de variabelen.
+1. Multicollinearity (VIF): No overlap among predictors
+All GVIF^(1/(2*Df)) values are close to 1.0 (1.02 to 1.13), well below the critical threshold of 2. age_group, batch, cmv, and sex each provide independent information; therefore, your estimate of the age effect is not distorted by multicollinearity among the variables.
 
-2. Gevoeligheidsanalyse (geneste ANOVA age_group * cmv interactie)
+2. Sensitivity analysis (nested ANOVA for the age_group * cmv interaction)
 
-De geneste ANOVA tussen het additieve model en het interactiemodel is niet significant (Delta RSS = 0,076, F(1, 88) = 0,102, p = 0,750; beta(interactie) = +0,116, p = 0,750$). De leeftijdsstijging van CGA verschilt dus niet tussen CMV-positieve en CMV-negatieve donoren.
-De oorspronkelijke hoofdmodel zonder interactie is dus voldoende en zuiniger.
+The nested ANOVA between the additive model and the interaction model is not significant (Delta RSS = 0.076, F(1, 88) = 0.102, p = 0.750; beta(interaction) = +0.116, p = 0.750$). Thus, the age-related increase in CGA does not differ between CMV-positive and CMV-negative donors.
+The original main model without the interaction term is therefore sufficient and more parsimonious.
 
-
-3. Batch-verdeling (table) — Verklaart je leverage-punten én het batch-effect
-Alle vier de batches (20201752, 20211036, 20211037 en 20212223) bevatten zowel Young Adults als Older Adults.De eerste batch (20201752, 42 samples) was je referentie-batch, terwijl 20212223 slechts 4 donoren bevat (2 Young Adult, 2 Older Adult) Dit verklaart meteen twee dingen uit je eerdere plots:De 4 puntjes met hogere leverage ($0{,}26$–$0{,}30$) rechts in de Residuals vs. Leverage-plot zijn precies de 4 donoren uit die kleine batch20212223.Omdat er wel een lichte scheefheid zit in hoe jong en oud over de andere batches zijn verdeeld (bijv. 32 jong vs. 10 oud in 20201752, en 6 jong vs. 17 oud in 20211037), was batch-correctie noodzakelijk om biologische leeftijd netjes te scheiden van technische batch-verschillen.
+3. Batch Distribution (table) — Explains your leverage points and the batch effect
+All four batches (20201752, 20211036, 20211037, and 20212223) contain both Young Adults and Older Adults. The first batch (20201752, 42 samples) was your reference batch, while 20212223 contains only 4 donors (2 Young Adults, 2 Older Adults) This immediately explains two things from your earlier plots: The 4 data points with higher leverage ($0{,}26$–$0{,}30$) on the right side of the Residuals vs. Leverage plot are exactly the 4 donors from that small batch, 20212223. Because there is a slight skew in how young and old donors are distributed across the other batches (e.g., 32 young vs. 10 old in 20201752, and 6 young vs. 17 old in 20211037), batch correction was necessary to properly separate biological age from technical batch differences.
 
 ## Plots
-1. Residuals vs. Fitted (linksboven): De rode trendlijn vertoont een duidelijke dip rond voorspelde waarden van 1 tot 2 in plaats van volledig vlak op nul te liggen. Omdat het model uitsluitend categorische variabelen (age_group, sex, cmv en batch) bevat, wijst deze knik niet op niet-lineariteit van een continue voorspeller, maar op kleine residuele verschillen tussen specifieke subgroepen (versterkt door enkele lage uitschieters die niet volledig door het additieve hoofdmodel zonder interactietermen worden gevangen
+1. Residuals vs. Fitted (top left): The red trendline shows a clear dip around predicted values of 1 to 2 instead of lying completely flat at zero. Because the model contains only categorical variables (age_group, sex, cmv, and batch), this kink does not indicate nonlinearity in a continuous predictor, but rather small residual differences between specific subgroups (amplified by a few low outliers that are not fully captured by the additive main model without interaction terms).
 
-2. Q-Q Residuals (rechtsboven):Bijna alle bolletjes liggen strak op de schuine stippellijn, met slechts een paar lichte uitschieters helemaal aan de uiteinden. De residuen (de overgebleven fouten van je model) zijn netjes normaal verdeeld, waardoor de p-waarden en 95%-betrouwbaarheidsintervallen betrouwbaar zijn.
+2. Q-Q Residuals (top right): Almost all the data points lie closely along the slanted dotted line, with only a few slight outliers at the very ends. The residuals (the remaining errors from your model) are neatly normally distributed, making the p-values and 95% confidence intervals reliable.
 
-3. Scale-Location (linksonder):De rode lijn is vrij horizontaal en de spreiding van de punten is over alle voorspelde waarden (Fitted values van -1 tot 3) ongeveer even groot.Conclusie: Er is sprake van homoscedasticiteit (gelijke variantie van de fouten over alle groepen heen).
+3. Scale-Location (bottom left): The red line is fairly horizontal, and the spread of the points is roughly the same across all predicted values (fitted values from -1 to 3). Conclusion: Homoscedasticity is present (equal variance of the errors across all groups).
 
-4. Residuals vs Leverage (rechtsonder):Rechts staan een 5  punten met een wat hogere leverage (rond 0.26 - 0.30; waarschijnlijk donoren in de kleine batch  batch20212223, maar geen enkel punt overschrijdt de stippellijn van Cook's distance (0.5).Conclusie: Er zijn geen extreme invloedrijke uitschieters (influential outliers) die in hun eentje je regressieresultaten scheeftrekken
+4. Residuals vs. Leverage (bottom right): On the right are five data points with somewhat higher leverage (around 0.26–0.30; likely donors in the small batch batch20212223), but not a single point exceeds the dotted line representing Cook’s distance (0.5). Conclusion: There are no influential outliers that, on their own, skew your regression results.
 
-# STAP 4: Visualisaties 
+# STEP 4: Visualizations
 ```{r}
 # STAP 4: Visualisaties
 age_term_name <- grep("^age_group", coef_table$term, value = TRUE)[1]
@@ -745,29 +745,26 @@ print(fig_part2_agegroup)
 
 ```
 
-Paneel A: CGA by age group, CMV & Batch 
-n = 96: De analyse is uitgevoerd op 96 onafhankelijke baseline-donoren.
-Adjusted beta = 1,649 (p = 1,00 10^-12): Oudere volwassenen (Older Adult) hebben gemiddeld 1,649 NPX (log_2) meer CGA dan jonge volwassenen (Young Adult), na correctie voor batch, CMV en geslacht. Omgerekend is dat ruim 3 keer zoveel eiwit (2^1,649 = ~ 3,14), en de extreem lage p-waarde laat zien dat dit verschil zeer statistisch significant is. 
-Adjusted R^2 = 0,60: Het volledige model verklaart 60% van alle verschillen in CGA-expressie tussen de 96 donoren.
-De boxplots: De mediane CGA-waarde ligt bij Young Adults rond 0,5–0,6 NPX en stijgt bij Older Adults naar ongeveer 1,6 NPX (CMV-negatief) en 2,6 NPX (CMV-positief), terwijl CMV-positief en CMV-negatief binnen beide leeftijdsgroepen grotendeels overlappen.
+Panel A: CGA by age group, CMV, and batch
+n = 96: The analysis was performed on 96 independent baseline donors.
+Adjusted beta = 1.649 (p = 1.00 × 10⁻¹²): Older adults have, on average, 1.649 NPX (log₂) more CGA than young adults, after adjusting for batch, CMV, and sex. Converted, this is more than 3 times as much protein (2^1.649 = ~3.14), and the extremely low p-value indicates that this difference is highly statistically significant.
+Adjusted R² = 0.60: The full model explains 60% of all differences in CGA expression among the 96 donors.
+The box plots: The median CGA value for Young Adults is around 0.5–0.6 NPX and rises to approximately 1.6 NPX (CMV-negative) and 2.6 NPX (CMV-positive) for Older Adults, while CMV-positive and CMV-negative values largely overlap within both age groups.
 
-Paneel B: Adjusted effects (95% CI)
-Age group (Older vs. Young): Het punt ligt op +1,65 NPX met een 95%-betrouwbaarheidsinterval van [1,25; 2,04] (rood, significant). Omdat het hele interval ruim rechts van de nullijn ligt, is er een sterk positief leeftijdseffect.Sex (Male vs. Female): Het punt ligt op -1,21 NPX met een 95%-betrouwbaarheidsinterval van [-1,59; -0,85] (rood, significant). Mannen hebben gemiddeld ongeveer 57% lagere CGA-waarden dan vrouwen (2^-1,228 = ~ 0,43).CMV (Pos. vs. Neg.): Het punt ligt op 0.24 NPX met een 95%-betrouwbaarheidsinterval van [-0,12; 059] (blauw, niet significant). Omdat het interval de verticale stippellijn op 0 kruist, heeft CMV-status geen aantoonbaar effect op CGA.
+Panel B: Adjusted effects (95% CI)
+Age group (Older vs. Young): The estimate is +1.65 NPX with a 95% confidence interval of [1.25; 2.04] (red, significant). Because the entire interval lies well to the right of the zero line, there is a strong positive age effect. Sex (Male vs. Female): The point is at -1.21 NPX with a 95% confidence interval of [-1.59; -0.85] (red, significant). On average, men have CGA values that are approximately 57% lower than women’s (2^-1.228 = ~0.43). CMV (Pos. vs. Neg.): The point lies at 0.24 NPX with a 95% confidence interval of [-0.12; 0.59] (blue, not significant). Because the interval crosses the vertical dotted line at 0, CMV status has no detectable effect on CGA.
 
-# "In een multivariabel lineair regressiemodel op $n = 95$ onafhankelijke baseline-donoren (leeftijd 25–65 jaar) stijgt de plasma-expressie van GDF15 significant met de leeftijd ($\beta = 0{,}0236\ \log_2\text{ NPX/jaar}$, 95%-BI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), gecorrigeerd voor CMV-serostatus ($p = 0{,}157$) en biologisch geslacht ($p = 0{,}526$). Het model verklaart 45,4% van de variantie (adjusted $R^2 = 0{,}454$), multicollineariteit is afwezig ($\text{VIF} \le 1{,}04$) en een kwadratische leeftijdsterm verbetert de passing niet ($p = 0{,}951$). Daarmee verwerpen we de nulhypothese en bevestigen we dat hogere leeftijd samengaat met hogere GDF15-niveaus, onafhankelijk van CMV en geslacht"
+# "In a multivariate linear regression model based on $n = 95$ independent baseline donors (ages 25–65 years), plasma GDF15 expression increases significantly with age ($\beta = 0{,}0236\ \log_2\text{ NPX/year}$, 95% CI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), adjusted for CMV serostatus ($p = 0{,}157$) and biological sex ($p = 0{,}526$). The model explains 45.4% of the variance (adjusted $R^2 = 0{,}454$), multicollinearity is absent ($\text{VIF} \le 1{,}04$), and a quadratic age term does not improve the fit ($p = 0{,}951$). We therefore reject the null hypothesis and confirm that older age is associated with higher GDF15 levels, independent of CMV and sex."
 
 ## Part 3: Multiple Testing Study
-In dit onderdeel voeren we een **Differentiële Eiwitexpressie-analyse (DEA)** uit op het gehele Olink-panel om te bepalen welke plasma-eiwitten significant veranderen bij biologische veroudering tussen **jonge volwassenen** (`Young Adult`) en **oudere volwassenen** (`Older Adult`).
+In this section, we perform a **Differential Protein Expression (DEA)** analysis on the entire Olink panel to determine which plasma proteins change significantly with biological aging between **young adults** (`Young Adult`) and **older adults** (`Older Adult`).
 
-Voor elk afzonderlijk eiwit voeren we een meervoudig lineair regressiemodel uit (NPX ~ ageGroup + olink_batch_id + sex + cmv), waarbij we corrigeren voor mogelijke meetruis (olink_batch_id), geslacht en CMV-serostatus.
+###STEP A: DEMOGRAPHICS AND PREVENTION OF PSEUDOREPLICATION
+* **Prevention of Pseudoreplication:** The Olink dataset contains repeated longitudinal measurements from the same subjects. Analyzing all 867 samples without correction would result in dependent observations, underestimation of standard errors, and artificially low p-values (false positives). To ensure statistical independence, we strictly filter the dataset to **one baseline sample per unique donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
 
+Baseline was defined as all samples with `sample.daysSinceFirstVisit = 0`. This selection includes all available baseline measurements regardless of the specific study visit, while avoiding pseudoreplication by including only one baseline observation per participant.
 
-###STAP A: DEMOGRAFIE EN VOORKOMEN VAN PSEUDOREPLICATIE 
-* **Voorkomen van Pseudoreplicatie:** De Olink-dataset bevat herhaalde longitudinale metingen van dezelfde proefpersonen. Het analyseren van alle 867 stalen zonder correctie zou leiden tot afhankelijke observaties, onderschatting van de standaardfouten en kunstmatig lage p-waarden (fout-positieven). Om statistische onafhankelijkheid te garanderen, filteren we de dataset strikt tot **één baseline-staal per unieke donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
-
-Baseline werd gedefinieerd als alle stalen met sample.daysSinceFirstVisit = 0. Deze selectie omvat alle beschikbare baseline-metingen ongeacht het specifieke studiebezoek, terwijl pseudoreplicatie vermeden wordt doordat voor elke deelnemer slechts één baseline-observatie wordt opgenomen.
-
-* **Demografische Balans:** We brengen eerst de verdeling van de unieke donoren op baseline in kaart om de balans tussen jonge en oudere volwassenen te controleren.
+* **Demographic Balance:** We first map the distribution of unique donors at baseline to check the balance between young and older adults.
 
 ```{r}
 library(tidyverse)
@@ -795,8 +792,8 @@ ggplot(baseline_samples, aes(x = subject.ageGroup, fill = subject.ageGroup)) +
   theme(plot.title = element_text(face = "bold"))
 ```
 
-###STAP B: FILTERING
-In part 1 hebben we al een filterstap toegepast. Eiwitten met meer dan 50% van de metingen onder de detectiegrens zijn verwijderd.
+###STEP B: FILTERING
+In Part 1, we already applied a filtering step. Proteins with more than 50% of their measurements below the detection limit were removed.
 ```{r}
 tested_proteins <- setdiff(
   colnames(protein_filtered),
@@ -805,12 +802,12 @@ tested_proteins <- setdiff(
 
 length(tested_proteins)
 ```
-Na kwaliteitsfiltering bleven 1322 eiwitten beschikbaar voor de multiple testing analyse.
+After quality filtering, 1,322 proteins remained available for the multiple testing analysis.
 
-###STAP C: Data-integratie & Meervoudige Regressie per Eiwit (Model & Confounder-correctie)
-Voor elk van de geteste eiwitten uit Stap B fitten we een meervoudig lineair regressiemodel: $$\text{NPX} \sim \text{ageGroup} + \text{factor(olink\_batch\_id)} + \text{subject.biologicalSex} + \text{cmv\_status}$$
+###STEP C: Data Integration & Multiple Regression by Protein (Model & Confounder Adjustment)
+For each of the proteins tested in Step B, we fitted a multiple linear regression model: $$\text{NPX} \sim \text{ageGroup} + \text{factor(olink\_batch\_id)} + \text{subject.biologicalSex} + \text{cmv\_status}$$
 
-Confounder correctie voor batch, geslacht en CMV status.
+Counterfactor correction for batch, sex, and CMV status.
 
 ```{r}
 # 1. Koppel de gefilterde eiwitmatrix op baseline aan de metadata (long format)
@@ -882,10 +879,10 @@ for(prot in tested_proteins){
 head(regression_results)
 ```
 
-### STAP D: MULTIPLE TESTING CORRECTIE
-Bij het gelijktijdig uitvoeren van meer dan 1.300 onafhankelijke hypothesetesten zou een standaard significantiedrempel van $\alpha = 0.05$ leiden tot tientallen fout-positieve bevindingen (Type I fouten) door puur toeval. 
+### STEP D: MULTIPLE TESTING CORRECTION
+When conducting more than 1,300 independent hypothesis tests simultaneously, a standard significance threshold of $\alpha = 0.05$ would lead to dozens of false-positive findings (Type I errors) due to pure chance.
 
-Om dit te voorkomen passen we de Benjamini-Hochberg (BH) procedure toe op de p-waarden van de leeftijds-coëfficiënt. Hiermee beheersen we de False Discovery Rate (FDR), wat betekent dat het verwachte aandeel valse ontdekkingen onder de significante resultaten onder de 5% blijft.
+To prevent this, we apply the Benjamini-Hochberg (BH) procedure to the p-values of the age coefficient. This allows us to control the False Discovery Rate (FDR), meaning that the expected proportion of false discoveries among the significant results remains below 5%.
 
 ```{r}
 # Corrigeer voor multiple testing met Benjamini-Hochberg FDR
@@ -901,9 +898,9 @@ head(regression_results)
 #Hoeveel significante eiwitten
 sum(regression_results$p_adj < 0.05)
 ```
-### STAP E: ASSUMPTIES CHECKEN
-De assumpties van lineaire regressie werden nagegaan aan de hand van residuplots en QQ-plots voor een representatief model.
-Om dit na te gaan kiezen we 1 representatief eiwit (we kiezen GDF15 wat voor part 2 werd gebruikt).
+### STEP E: CHECKING ASSUMPTIONS
+The assumptions of linear regression were verified using residual plots and QQ plots for a representative model.
+To verify this, we select one representative protein (we choose GDF15, which was used in Part 2).
 ```{r}
 #1.Dataset voor model
 gdf15_data <- protein_filtered %>%
@@ -948,7 +945,7 @@ summary(fit_gdf15)
 summary(fit_gdf15)$coefficients["subject.ageGroupYoung Adult", ]
 
 ```
-De aannames van het lineaire model werden gecontroleerd voor GDF15 als representatief eiwit. De residuals-versus-fitted plot vertoonde geen duidelijk systematisch patroon, wat wijst op een redelijk constante spreiding van de residuen. Omdat alle voorspellers categorisch zijn, is lineariteit hier geen probleem. De QQ-plot toonde een goede overeenkomst in het middenstuk, maar enkele waarnemingen (rijen 36, 65 en 85) lagen aan de bovenkant duidelijk boven de lijn, wat wijst op een lichte rechtse scheefheid.
+The assumptions of the linear model were tested using GDF15 as a representative protein. The residuals-versus-fitted plot showed no clear systematic pattern, indicating a reasonably constant dispersion of the residuals. Since all predictors are categorical, linearity is not an issue here. The QQ plot showed good agreement in the middle section, but a few observations (rows 36, 65, and 85) were clearly above the line at the top, indicating a slight right-skewness.
 
 ```{r}
 fit_zonder <- lm(formula(fit_gdf15), data = gdf15_data[-c(36, 65,85), ])
@@ -956,11 +953,11 @@ summary(fit_zonder)
 summary(fit_zonder)$coefficients["subject.ageGroupYoung Adult", ]
 
 ```
-Om na te gaan of deze drie waarnemingen de resultaten beïnvloeden, werd het model opnieuw gefit zonder deze personen. Het leeftijdseffect bleef vrijwel ongewijzigd: ouderen hadden gemiddeld 0,65 NPX meer GDF15 in het volledige model en 0,70 NPX meer zonder de drie waarnemingen (p < 0,001 in beide modellen), dus de conclusie is robuust. We behielden de waarnemingen in de hoofdanalyse, omdat ze echte biologische variatie kunnen weerspiegelen.
+To determine whether these three observations influenced the results, the model was refitted without these individuals. The age effect remained virtually unchanged: older individuals had, on average, 0.65 NPX more GDF15 in the full model and 0.70 NPX more without the three observations (p < 0.001 in both models), so the conclusion is robust. We retained the observations in the main analysis because they may reflect genuine biological variation.
 
-Beperking: de aannames werden enkel voor GDF15 gecontroleerd en niet voor elk van de 1322 eiwitten afzonderlijk. Omdat de data log2-getransformeerd zijn en lineaire regressie bij n ≈ 96 vrij robuust is, verwachten we dat dit de resultaten weinig beïnvloedt.
+Limitation: The assumptions were checked only for GDF15 and not for each of the 1,322 proteins individually. Since the data are log2-transformed and linear regression is fairly robust at n ≈ 96, we expect this to have little impact on the results.
 
-###STAP F: VISUALISATIE
+###STEP F: VISUALIZATION
 ```{r}
 # Significantie-label toevoegen
 
@@ -1007,11 +1004,11 @@ ggplot(
 
 
 ```
-Elk punt vertegenwoordigt één eiwit. De horizontale stippellijn geeft de significantiedrempel (FDR = 0,05) weer. Eiwitten boven deze lijn worden beschouwd als significant verschillend tussen jonge en oudere volwassenen. Punten hoger op de y-as vertegenwoordigen eiwitten met een sterkere statistische associatie met leeftijdsgroep. Positieve log2 fold changes wijzen op een hogere expressie bij oudere volwassenen, terwijl negatieve waarden wijzen op een hogere expressie bij jonge volwassenen.
+Each point represents a single protein. The horizontal dotted line indicates the significance threshold (FDR = 0.05). Proteins above this line are considered to differ significantly between young and older adults. Points higher on the y-axis represent proteins with a stronger statistical association with age group. Positive log2 fold changes indicate higher expression in older adults, while negative values indicate higher expression in young adults.
 
-Na Benjamini-Hochberg-correctie bleven 236 eiwitten significant geassocieerd met leeftijdsgroep (FDR < 0,05). De meerderheid van de significante eiwitten vertoonde een positieve log2 fold change, wat wijst op een hogere expressie bij oudere volwassenen.
+After Benjamini-Hochberg correction, 236 proteins remained significantly associated with age group (FDR < 0.05). The majority of the significant proteins exhibited a positive log2 fold change, indicating higher expression in older adults.
 
-###STAP G: SIGNIFICANTSTE EIWITTEN
+###STEP G: MOST SIGNIFICANT PROTEINS
 
 ```{r}
 top10 <- regression_results %>%
@@ -1043,19 +1040,19 @@ ggplot(
     y = "Log2 Fold Change (Older - Young)"
   )
 ```
-De tien meest significante eiwitten vertoonden allemaal een positieve log2 fold change. Dit wijst erop dat deze eiwitten hoger geëxprimeerd zijn bij oudere volwassenen dan bij jonge volwassenen. De sterkste effecten werden waargenomen voor CGA, CXCL17, EDA2R en NEFL. GDF15, een gekende marker van biologische veroudering, behoorde eveneens tot deze groep van sterk geassocieerde eiwitten.
+The ten most significant proteins all showed a positive log2 fold change. This suggests that these proteins are expressed at higher levels in older adults than in young adults. The strongest effects were observed for CGA, CXCL17, EDA2R, and NEFL. GDF15, a known marker of biological aging, was also among this group of strongly associated proteins.
 
-CONCLUSIE
-Voor 1322 eiwitten werd een lineair regressiemodel uitgevoerd waarbij gecorrigeerd werd voor batch, biologisch geslacht en CMV-serostatus. Na Benjamini-Hochberg-correctie bleven 236 eiwitten significant geassocieerd met leeftijdsgroep (FDR < 0,05). De meerderheid van deze eiwitten vertoonde een hogere expressie bij oudere volwassenen. De sterkste associaties werden waargenomen voor onder andere CGA, CXCL17, EDA2R, NEFL en GDF15. Deze resultaten suggereren dat veroudering gepaard gaat met omvangrijke veranderingen in het plasma-proteoom.
+CONCLUSION
+A linear regression model was performed for 1,322 proteins, adjusted for batch, biological sex, and CMV serostatus. After Benjamini-Hochberg correction, 236 proteins remained significantly associated with age group (FDR < 0.05). The majority of these proteins showed higher expression in older adults. The strongest associations were observed for, among others, CGA, CXCL17, EDA2R, NEFL, and GDF15. These results suggest that aging is accompanied by extensive changes in the plasma proteome.
 
 
-##Part 4: Machine learning
-Onderzoeksvraag:
-Kan de leeftijdsgroep (Young Adult vs Older Adult) voorspeld worden op basis van plasma-eiwitexpressie?
+##Part 4: Machine Learning
+Research question:
+Can age group (Young Adult vs. Older Adult) be predicted based on plasma protein expression?
 
-**Hypothese:** H0: Een model op absis van eiwitprofielen voorspelt leeftijdsgroep niet beter dan toeval (AUC = 0,5). H1: Een model op basis van eiwitprofielen voorspelt leeftijdsgroep beter dan toeval (AUC > 0,5). 
+**Hypothesis:** H0: A model based on protein profiles does not predict age group any better than chance (AUC = 0.5). H1: A model based on protein profiles predicts age group better than chance (AUC > 0.5).
 
-**Aanpak:** We vergelijken twee classificatiemodellen op dezelfde train/test-split: een random forest op alle eiwitten en een LASSO-logistische regressie, die zelf een beperkt aantal eiwitten selecteert. De robuustheid van het random forest wordt gecontroleerd met 100 herhaalde splits.
+**Approach:** We compare two classification models using the same train/test split: a random forest applied to all proteins and a LASSO logistic regression, which selects a limited number of proteins on its own. The robustness of the random forest is assessed using 100 repeated splits.
 
 ```{r}
 library(tidyverse)
@@ -1067,9 +1064,9 @@ library(patchwork)
 library(knitr)
 ```
 
-### Stap A: Baseline cohort
+### Step A: Baseline Cohort
 
-De dataset bevat herhaalde metingen van dezelfde proefpersonen. Als dezelfde persoon in zowel de trainings- als de testset zou zitten, zou het model die persoon herkennen en lijkt de test beter dan hij is. Daarom houden we **één baseline-staal per donor** (`sample.daysSinceFirstVisit == 0`), zodat elke rij een onafhankelijke persoon is.
+The dataset contains repeated measurements from the same subjects. If the same person were included in both the training and test sets, the model would recognize that person, and the test results would appear better than they actually are. Therefore, we retain **one baseline sample per donor** (`sample.daysSinceFirstVisit == 0`), so that each row represents an independent individual.
 
 ```{r}
 baseline_samples <- data_clean %>%
@@ -1082,9 +1079,9 @@ table(baseline_samples$subject.ageGroup)
 ```
 
 
-### STAP B: Dataset maken
+### STEP B: Creating the Dataset
 
-Machine-learning algoritmen verwachten een matrix waarbij elke rij één deelnemer voorstelt, elke kolom een eiwit voorstelt en de uitkomstvariabele. Eiwitten met ontbrekende waarden bij de baseline-donoren laten we weg, omdat random forest en LASSO geen NA's accepteren.
+Machine learning algorithms expect a matrix in which each row represents a participant, each column represents a protein, and the outcome variable. We omit proteins with missing values in the baseline donors because Random Forest and LASSO do not accept NA values.
 ```{r}
 ml_data <- baseline_samples %>%
   inner_join(protein_filtered, by = "sample_kit_id") %>%
@@ -1100,9 +1097,9 @@ c(donoren = nrow(ml_data),
   eiwitten_verwijderd = sum(n_na > 0))
 ```
 
-### STAP C: Klassebalans
+### STEP C: Class Balance
 
-Bij sterk ongelijke groepen kan een model een hoge accuracy halen door vooral de grootste klasse te voorspellen. Daarom controleren we eerst of beide groepen goed vertegenwoordigd zijn.
+When groups are highly imbalanced, a model can achieve high accuracy by primarily predicting the largest class. That is why we first check whether both groups are well represented.
 
 ```{r}
 ggplot(ml_data, aes(x = ageGroup, fill = ageGroup)) +
@@ -1114,11 +1111,11 @@ ggplot(ml_data, aes(x = ageGroup, fill = ageGroup)) +
        x = "Age group", y = "Number of participants") +
   theme(legend.position = "none")
 ```
-De verdeling tussen de leeftijdsgroepen is goed gebalanceerd, met 49 jonge volwassenen en 47 oudere volwassenen. Daarom waren geen bijkomende technieken nodig om klasse-onevenwicht te corrigeren.
+The distribution across age groups is well-balanced, with 49 young adults and 47 older adults. Therefore, no additional techniques were needed to correct for class imbalance.
 
-### STAP D: Test/Train split
+### STEP D: Test/Train Split
 
-Machine learning heeft als doel voorspellingen te maken of nieuw, ongeziene data. Daarom splitsen we de dataset op in trainingsdata (80%) en testdata (20%). Daarnaast behouden we de verhouding tussen jonge en oudere volwassenen in beide datasets. 
+The goal of machine learning is to make predictions about new, unseen data. Therefore, we split the dataset into training data (80%) and test data (20%). Additionally, we maintain the ratio of young to older adults in both datasets.
 
 ```{r}
 set.seed(42)
@@ -1133,11 +1130,11 @@ cat("Train:", length(train_y), "| Test:", length(test_y), "\n")
 table(train_y)
 table(test_y)
 ```
-De machine learning dataset werd opgesplitst in een trainingset (N = 78) en een onafhankelijke testset (N = 18). Door gebruik te maken van stratificatie bleef de verdeling tussen jonge en oudere volwassenen behouden. De trainingset bevatte 40 jonge en 38 oudere volwassenen, terwijl de testset exact gebalanceerd was met 9 jonge en 9 oudere volwassenen.
+The machine learning dataset was split into a training set (N = 78) and an independent test set (N = 18). By using stratification, the distribution between young and older adults was preserved. The training set contained 40 young and 38 older adults, while the test set was exactly balanced with 9 young and 9 older adults.
 
-### STAP E: Schaling zonder data leakage
+### STEP E: Scaling Without Data Leakage
 
-Machine learning-modellen kunnen beïnvloed worden door verschillen in schaal tussen voorspellers. Daarom werd eerst nagegaan of de eiwitmetingen vergelijkbare verdelingen en spreidingen vertoonden. Om data leakage te vermijden werden het gemiddelde en de standaarddeviatie uitsluitend berekend op de trainingset. Deze parameters werden vervolgens gebruikt om zowel de trainings- als de testset te schalen.
+Machine learning models can be influenced by differences in scale among predictors. Therefore, we first verified whether the protein measurements exhibited comparable distributions and variances. To avoid data leakage, the mean and standard deviation were calculated exclusively on the training set. These parameters were then used to scale both the training and test sets.
 ```{r}
 train_means <- colMeans(train_x_raw)
 train_sds   <- apply(train_x_raw, 2, sd)
@@ -1170,23 +1167,23 @@ bind_rows(
        x = NULL, y = "NPX") +
   theme_classic(base_size = 11)
 ```
-Voor het random forest is schalen niet strikt nodig, maar voor LASSO wel: de LASSO-straf hangt af van de schaal van de predictors, dus eiwitten moeten op dezelfde schaal staan.
+Scaling is not strictly necessary for the random forest, but it is for LASSO: the LASSO penalty depends on the scale of the predictors, so proteins must be on the same scale.
 
-### STAP F: Machine learning modellen
+### STEP F: Machine Learning Models
 
-We vergelijken twee modelen op dezelfde split en dezelfde geschaalde data. 
+We compare two models using the same split and the same scaled data.
 
-### Model 1: Random Forest (alle eiwitten)
+### Model 1: Random Forest (all proteins)
 
-Random Forest werd gekozen omdat het grote aantallen voorspellers kan verwerken en complexe relaties tussen eiwitten en leeftijdsgroep kan detecteren. Bovendien levert het model een maat voor de belangrijkheid van individuele eiwitten.
+Random Forest was chosen because it can handle large numbers of predictors and detect complex relationships between proteins and age groups. Furthermore, the model provides a measure of the importance of individual proteins.
 
 ```{r}
 set.seed(42)
 rf_model <- randomForest(x = train_x, y = train_y, ntree = 500, importance = TRUE)
 rf_model
 ```
-EVALUATIE RANDOM FOREST
-"Older Adult" is de positieve klasse: sensitiviteit is het aandeel ouderen dat als oud herkend wordt, specificiteit het aandeel jongeren dat als jong herkend wordt. 
+RANDOM FOREST EVALUATION
+“Older Adult” is the positive class: sensitivity is the proportion of older adults correctly identified as older, and specificity is the proportion of younger adults correctly identified as younger.
 
 ```{r}
 rf_pred <- predict(rf_model, newdata = test_x, type = "response")
@@ -1215,9 +1212,9 @@ plot_cm <- function(cm, titel) {
 
 plot_cm(rf_cm, "Confusion matrix: random forest")
 ```
-Het random forest voorspelde 17 van de 18 testpersonen correct (accuracy 94,4%): alle jongeren werden herkend en 8 van de 9 ouderen. Eén oudere werd ten onrechte als jong voorspeld.
+The random forest correctly predicted 17 out of 18 test subjects (94.4% accuracy): all young people were identified, as were 8 out of 9 older adults. One older adult was incorrectly predicted to be young.
 
-De belangrijkste eiwitten volgens het random forest.
+The most important proteins according to the random forest.
 
 ```{r}
 imp_mat <- importance(rf_model)
@@ -1226,9 +1223,9 @@ imp_all <- tibble(protein = rownames(imp_mat), gini = imp_mat[, "MeanDecreaseGin
 
 head(imp_all, 20)
 ```
-### Model 2: LASSO logistische regressie 
+### Model 2: LASSO Logistic Regression
 
-Een gewone logistische regressie met veel eiwitten op slechts 78 personen werkt niet: de groepen zijn perfect te scheiden (separatie) en het model convergeert niet. LASSO is een logistische regressie met een L1-straf. Die dwingt de meeste coëfficiënten naar nul, zodat het model zelf een klein aantal eiwitten kiest en stabiel blijft.
+A standard logistic regression with many proteins applied to only 78 individuals does not work: the groups are perfectly separable (separation), and the model does not converge. LASSO is a logistic regression with an L1 regularization term. This forces most of the coefficients to zero, so that the model itself selects a small number of proteins and remains stable.
 
 ```{r}
 set.seed(42)
@@ -1274,9 +1271,9 @@ coef_df %>%
   labs(title = "LASSO: top proteins by coefficient", x = "Standardised coefficient", y = NULL) +
   theme_classic(base_size = 11)
 ```
-### Stap G: Vergelijking van de modellen
+### Step G: Comparison of the Models
 
-Beide modellen worden op dezelfde testset (n = 18) vergeleken met meerdere maten: accuraatheid, sensitiviteit, specificiteit, F1 en AUC. 
+Both models are compared on the same test set (n = 18) using several metrics: accuracy, sensitivity, specificity, F1, and AUC.
 
 ```{r}
 metrics_tbl <- tibble(
@@ -1294,9 +1291,9 @@ kable(metrics_tbl)
 write_csv(metrics_tbl, "table_part4_metrics.csv")
 ```
 
-### Stap H: Robuustheid met 100 herhaalde splits
+### Step H: Robustness with 100 Repeated Splits
 
-Met maar 18 testpersonen verandert één fout de accuracy al met ongeveer 5,5 procentpunt. Daarom herhalen we de gestratificeerde 80/20-split 100 keer (telkens met nieuwe schaling op de trainingsdata) en kijken we naar de verdeling van de AUC van het random forest.
+With only 18 test subjects, a single error can already change the accuracy by approximately 5.5 percentage points. That is why we repeat the stratified 80/20 split 100 times (each time with a new scaling of the training data) and examine the distribution of the random forest’s AUC.
 
 ```{r}
 rep_list <- map(1:100, function(r) {
@@ -1342,9 +1339,9 @@ roc_rf_df    <- roc_to_df(roc_rf)
 roc_lasso_df <- roc_to_df(roc_lasso)
 ```
 
-### Stap I: Visualisatie 
+### Step I: Visualization
 
-Panel A toont de ROC-curves van beide modellen op de primaire testset, plus de gepoolde curve van het random forest over de 100 splits. Panel B toont de belangrijkste eiwitten van het random forest.
+Panel A shows the ROC curves for both models on the primary test set, along with the pooled curve for the random forest across the 100 splits. Panel B shows the most important proteins identified by the random forest.
 
 ```{r}
 lab_pool  <- sprintf("RF, 100 splits (mean AUC %.3f)", mean(rep_res$auc))
@@ -1389,17 +1386,17 @@ fig_part4 <- (pA | pB) +
 print(fig_part4)
 ggsave("fig_part4_rf_lasso.png", fig_part4, width = 7.5, height = 4.6, dpi = 300)
 ```
-CONCLUSIE PART 4
 
-### Conclusie Part 4
 
-Plasma-eiwitten kunnen jonge en oudere volwassenen goed van elkaar onderscheiden. Een random forest op alle 1.316 eiwitten classificeerde 17 van de 18 testpersonen correct (AUC 0,975; 95%-BI 0,917–1,000), en een LASSO-model met een beperkt aantal eiwitten classificeerde alle 18 correct. Omdat de testset klein is en de betrouwbaarheidsintervallen overlappen, kunnen we niet besluiten dat het ene model beter is. Belangrijke voorspellers zoals CXCL17, EDA2R, LTBP2 en GDF15 komen ook uit Part 3 naar voren. De resultaten zijn gebaseerd op twee extreme leeftijdsgroepen en één cohort zonder externe validatie, en tonen een associatie, geen causaliteit.
+### Conclusion Part 4
 
-Omdat de testset slechts 18 personen bevat, zijn de betrouwbaarheidsintervallen breed en kunnen we niet besluiten dat het ene model beter is dan het andere.
+Plasma proteins can effectively distinguish between young and older adults. A random forest model based on all 1,316 proteins correctly classified 17 of the 18 test subjects (AUC 0.975; 95% CI 0.917–1.000), and a LASSO model using a limited number of proteins correctly classified all 18. Because the test set is small and the confidence intervals overlap, we cannot conclude that one model is superior. Key predictors such as CXCL17, EDA2R, LTBP2, and GDF15 also emerge from Part 3. The results are based on two extreme age groups and a single cohort without external validation, and demonstrate an association, not causality.
 
-BEPERKINGEN 
+Because the test set contains only 18 individuals, the confidence intervals are wide, and we cannot conclude that one model is better than the other.
 
-- **Kleine steekproef:** slechts 96 personen en een testset van 18, waardoor de betrouwbaarheidsintervallen breed zijn en één fout de accuracy al met ongeveer 5,6 procentpunt verandert.
-- **Twee extreme groepen:** jong versus oud zonder middengroep maakt classificatie makkelijker dan leeftijd zelf voorspellen.
-- **Batch:** batch hangt deels samen met leeftijdsgroep en de ML-data zijn niet batch-gecorrigeerd. De batchcorrectie uit Part 1 gebruikte de leeftijdsgroep en zou informatie over de uitkomst lekken.
-- **Geen externe validatie:** de modellen zijn niet getest in een onafhankelijk cohort, dus de generaliseerbaarheid is onbekend.
+LIMITATIONS
+
+- **Small sample size:** only 96 individuals and a test set of 18, resulting in wide confidence intervals; a single error can change the accuracy by approximately 5.6 percentage points.
+- **Two extreme groups:** young versus old without a middle group makes classification easier than predicting age itself.
+- **Batch:** batch is partly related to age group, and the ML data are not batch-corrected. The batch correction from Part 1 used the age group and would leak information about the outcome.
+- **No external validation:** The models have not been tested on an independent cohort, so their generalizability is unknown. 
