@@ -32,7 +32,7 @@ head(protein_raw, 5)
 head(protein_anno, 5)
 
 ```
-###STAP A:  EXPLORING DATA STRUCTURES AND VARIABLE TYPES
+### STAP A:  EXPLORING DATA STRUCTURES AND VARIABLE TYPES
 
 ```{r data-dimensions}
 #1.Checking the dimensions of the datasets
@@ -57,7 +57,7 @@ sum(is.na(protein_raw$sample_kit_id))
 ```
 Krijgen 2x 0 als antwoord bij kwaliteitscontrole. Dit wilt zeggen dat er geen "anonieme" stalen of kwijtgeraakte IDs zijn (NA's). Dit wilt zeggen dat we de 2 datasets veilig aan elkaar kunnen linken.
 
-##STAP B: Viewing missing values 
+### STAP B: Viewing missing values 
 
 1. METADATA
 Missing-values in kaart brengen
@@ -189,7 +189,8 @@ ggplot(top18, aes(x = reorder(Variable, Missing_Percentage),
 ```
 Based on the plot, we see that 9 proteins have more than 80% missing values, and another 9 proteins have approximately 18%. The two groups add up exactly (82% + 18% = 100%), which suggests that these are the same assay saved under an old and a new name. Therefore, we will not remove these proteins, but will merge the duplicates in step C. This ensures that no information is lost.
 
-###STAP C: Search for duplicate assays
+### STAP C: Search for duplicate assays
+
 In the annotation table, we check whether there are any proteins linked to the same Olink assay via the `same_assay_as` variable. Such proteins represent the same underlying measurement signal and can lead to redundant information in the dataset.
 ```{r}
 # Find proteins that are linked to the same assay
@@ -249,7 +250,7 @@ mean(is.na(protein_clean)) * 100
 This means that 0.21% of all values are missing. After merging the duplicate assay pairs, the missingness was re-evaluated. There were 2,683 missing values remaining, which corresponds to only 0.21% of all measurements. This indicates that, after preprocessing, the dataset contains only a very limited number of missing values.
 
 
-###STEP D: Proteins Below the Limit of Detection (LOD)
+### STEP D: Proteins Below the Limit of Detection (LOD)
 
 To evaluate the quality of the protein measurements, the percentage of values below the limit of detection (LOD) was examined for each protein. Proteins for which a large proportion of the measurements fall below the limit of detection may not contain sufficient reliable information
 ```{r}
@@ -298,7 +299,7 @@ ncol(protein_filtered)
 ```
 A total of 150 proteins were removed because more than 50% of their measurements were below the detection limit. After this filtering, 1,322 proteins remained available for further analysis.
 
-###STAP E: Onmogelijke data verwijderen
+### STAP E: Onmogelijke data verwijderen
 
 Naast ontbrekende waarden werd ook gecontroleerd op biologisch onwaarschijnlijke of onmogelijke waarden in de metadata. Hierbij werd specifiek gekeken naar negatieve waarden en nulwaarden in numerieke variabelen.
 ```{r}
@@ -336,7 +337,7 @@ summary(data_clean$am.bmi)
 summary(data_clean$am.weight)
 ```
 
-###STEP F: EVALUATE THE NEED FOR TRANSFORMATION?
+### STEP F: EVALUATE THE NEED FOR TRANSFORMATION?
 
 Before performing further multivariate analyses, we investigated whether an additional transformation of the protein expression values was necessary. Olink NPX values are reported on a log2 scale by default. To assess this, we visualized the distributions of a random selection of proteins.
 
@@ -375,7 +376,7 @@ ggplot(plot_data, aes(x = NPX)) +
 Most of the selected proteins exhibit a relatively symmetrical distribution without pronounced right-skewness. This pattern is consistent with data that have already been log2-transformed. Therefore, no additional log transformation was applied.
 
 
-###STEP G: OUTLIERS
+### STEP G: OUTLIERS
 
 Finally, the protein expression data were checked for possible outliers. Outliers were identified using the IQR rule (1.5 × IQR). Because extreme protein values may also have a biological cause, these observations were not automatically removed.
 ```{r}
@@ -398,7 +399,7 @@ lengths(outliers)
 Although a few potential outliers were identified using the IQR rule, they were not removed. The distributions of the proteins suggested that these values were biological rather than technical in nature.
 
 
-###STEP H: Principal Component Analysis (PCA) and Batch Effect Analysis
+### STEP H: Principal Component Analysis (PCA) and Batch Effect Analysis
 
 To examine the overall structure of the dataset, a Principal Component Analysis (PCA) was performed. PCA allows us to determine whether samples spontaneously cluster based on biological characteristics (such as age group and CMV status) or technical factors (such as Olink batch or plate ID).
 
@@ -488,7 +489,7 @@ PCA CONCLUSION:
 The PCA shows that the samples cluster partly by batch, indicating a technical batch effect. After correction using `removeBatchEffect`, the batches are better mixed. We use these corrected data solely for visualization purposes. In the statistical models (Parts 2 and 3), we work with the original data and include batch as a covariate, so that the age effect is estimated for the same batch.
 
 
-###STEP I: Quality Control for Further Analysis
+### STEP I: Quality Control for Further Analysis
 
 After preprocessing, a final quality control check was performed. Duplicate assays were merged, proteins with more than 50% of values below the detection limit were removed, and potential technical batch effects were evaluated via PCA. The distribution of the NPX values confirmed that no additional log transformation was necessary
 
@@ -533,7 +534,8 @@ library(patchwork)
 
 ```
 
-# STAP 1: Link data and create df_baseline --> 1 sample per patient
+### STAP 1: Link data and create df_baseline --> 1 sample per patient
+
 ```{r}
 # STAP 1: Link data and create df_baseline --> 1 baseline sample per patient
 
@@ -574,7 +576,8 @@ df_baseline <- inner_join(
 
 ```
 
-# STAP 2: Fitting a Multivariate Linear Regression Model
+### STAP 2: Fitting a Multivariate Linear Regression Model
+
 ```{r}
 model_part2 <- lm(protein_npx ~ age_group + batch + cmv + sex, data = df_baseline)
 
@@ -603,7 +606,9 @@ Biological sex (sexMale vs. Female): On average, men have -1.21 log₂ NPX less 
 CMV status (cmvPositive vs. Negative): No significant main effect (beta = +0.24 log₂ NPX, 95% CI: [-0.12; 0.59], p = 0.188; 1.18-fold).
 
 Batch effects (batch vs. reference 20201752): batch20211036 (beta = +0.13, p = 0.584) and batch20211037 (beta = -0.01, p = 0.967) do not differ, but batch20212223 is significantly lower (beta = -1.29 × log2 NPX, 95% CI: [-2.11; -0.47], p = 0.00244; 0.41-fold). Due to the skewed distribution of age groups across the batches (e.g., 32 young vs. 10 old in 20201752), correction for batch was necessary.
-# STEP 3: Model Assumptions and Sensitivity Analyses
+
+### STEP 3: Model Assumptions and Sensitivity Analyses
+
 ```{r}
 # 3A. Multicollineariteit checken (VIF / GVIF^(1/(2*Df)) moet < 5 zijn)
 cat("\n--- Variance Inflation Factors (VIF) ---\n")
@@ -652,7 +657,8 @@ All four batches (20201752, 20211036, 20211037, and 20212223) contain both Young
 
 4. Residuals vs. Leverage (bottom right): On the right are five data points with somewhat higher leverage (around 0.26–0.30; likely donors in the small batch batch20212223), but not a single point exceeds the dotted line representing Cook’s distance (0.5). Conclusion: There are no influential outliers that, on their own, skew your regression results.
 
-# STEP 4: Visualizations
+### STEP 4: Visualizations
+
 ```{r}
 # STAP 4: Visualisaties
 age_term_name <- grep("^age_group", coef_table$term, value = TRUE)[1]
@@ -759,7 +765,8 @@ Age group (Older vs. Young): The estimate is +1.65 NPX with a 95% confidence int
 ## Part 3: Multiple Testing Study
 In this section, we perform a **Differential Protein Expression (DEA)** analysis on the entire Olink panel to determine which plasma proteins change significantly with biological aging between **young adults** (`Young Adult`) and **older adults** (`Older Adult`).
 
-###STEP A: DEMOGRAPHICS AND PREVENTION OF PSEUDOREPLICATION
+### STEP A: DEMOGRAPHICS AND PREVENTION OF PSEUDOREPLICATION
+
 * **Prevention of Pseudoreplication:** The Olink dataset contains repeated longitudinal measurements from the same subjects. Analyzing all 867 samples without correction would result in dependent observations, underestimation of standard errors, and artificially low p-values (false positives). To ensure statistical independence, we strictly filter the dataset to **one baseline sample per unique donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
 
 Baseline was defined as all samples with `sample.daysSinceFirstVisit = 0`. This selection includes all available baseline measurements regardless of the specific study visit, while avoiding pseudoreplication by including only one baseline observation per participant.
@@ -792,7 +799,8 @@ ggplot(baseline_samples, aes(x = subject.ageGroup, fill = subject.ageGroup)) +
   theme(plot.title = element_text(face = "bold"))
 ```
 
-###STEP B: FILTERING
+### STEP B: FILTERING
+
 In Part 1, we already applied a filtering step. Proteins with more than 50% of their measurements below the detection limit were removed.
 ```{r}
 tested_proteins <- setdiff(
@@ -880,6 +888,7 @@ head(regression_results)
 ```
 
 ### STEP D: MULTIPLE TESTING CORRECTION
+
 When conducting more than 1,300 independent hypothesis tests simultaneously, a standard significance threshold of $\alpha = 0.05$ would lead to dozens of false-positive findings (Type I errors) due to pure chance.
 
 To prevent this, we apply the Benjamini-Hochberg (BH) procedure to the p-values of the age coefficient. This allows us to control the False Discovery Rate (FDR), meaning that the expected proportion of false discoveries among the significant results remains below 5%.
@@ -899,8 +908,9 @@ head(regression_results)
 sum(regression_results$p_adj < 0.05)
 ```
 ### STEP E: CHECKING ASSUMPTIONS
+
 The assumptions of linear regression were verified using residual plots and QQ plots for a representative model.
-To verify this, we select one representative protein (we choose GDF15, which was used in Part 2).
+To verify this, we select one representative protein (we choose CGA, which was used in Part 2).
 ```{r}
 library(tidyverse)
 cga_data <- protein_filtered %>%
@@ -933,74 +943,72 @@ plot(fit_cga, which = 2)  # Q-Q plot
 summary(fit_cga)
 
 ```
-The assumptions of the linear model were tested using GDF15 as a representative protein. The residuals-versus-fitted plot showed no clear systematic pattern, indicating a reasonably constant dispersion of the residuals. Since all predictors are categorical, linearity is not an issue here. The QQ plot showed good agreement in the middle section, but a few observations (rows 36, 65, and 85) were clearly above the line at the top, indicating a slight right-skewness.
+The assumptions of the linear model were tested using CGA as a representative protein. The residuals-versus-fitted plot showed no clear systematic pattern, indicating a reasonably constant dispersion of the residuals. Since all predictors are categorical, linearity is not an issue here. The QQ plot showed good agreement in the middle section, but a few observations (rows 7, 11, and 32) were clearly above the line at the top, indicating a slight right-skewness.
 
 ```{r}
-top3 <- order(cga_data$CGA, decreasing = TRUE)[1:3]
+top3 <- order(abs(resid(fit_cga)), decreasing = TRUE)[1:3]
 
 top3              # rijnummers
 cga_data[top3, ]  # waarden en gegevens van die rijen
 
-fit_zonder <- lm(formula(fit_cga), data = cga_data[-c(32, 11,7), ])
+fit_zonder <- lm(formula(fit_cga), data = cga_data[-top3, ])
 summary(fit_zonder)
-summary(fit_zonder)$coefficients["subject.ageGroupYoung Adult", ]
+summary(fit_zonder)$coefficients["subject.ageGroupOlder Adult", ]
 ```
-To determine whether these three observations influenced the results, the model was refitted without these individuals. The age effect remained virtually unchanged: older individuals had, on average, 0.65 NPX more GDF15 in the full model and 0.70 NPX more without the three observations (p < 0.001 in both models), so the conclusion is robust. We retained the observations in the main analysis because they may reflect genuine biological variation.
+To determine whether these three observations influenced the results, the model was refitted without them. The age effect remained virtually unchanged: older individuals had, on average, 1.65 NPX more CGA in the full model and 1.62 NPX more without the three observations (p < 0.001 in both models), so the conclusion is robust. The observations were retained in the main analysis because they may reflect genuine biological variation.
 
-Limitation: The assumptions were checked only for GDF15 and not for each of the 1,322 proteins individually. Since the data are log2-transformed and linear regression is fairly robust at n ≈ 96, we expect this to have little impact on the results.
+Limitation: The assumptions were checked only for CGA and not for each of the 1,322 proteins individually. Since the data are log2-transformed and linear regression is fairly robust at n ≈ 96, we expect this to have little impact on the results.
 
-###STEP F: VISUALIZATION
+### STEP F: VISUALIZATION
+
 ```{r}
-# Adding significance label
-
 regression_results <- regression_results %>%
   mutate(
-    significant = ifelse(
-      p_adj < 0.05,
-      "Significant",
-      "Not significant"
+    group = case_when(
+      p_adj < 0.05 & log2FC > 0 ~ "Higher in Old (FDR < 0.05)",
+      p_adj < 0.05 & log2FC < 0 ~ "Higher in Young (FDR < 0.05)",
+      TRUE ~ "Not significant"
     )
   )
 
-#Volcano plot 
-ggplot(
-  regression_results,
-  aes(
-    x = log2FC,
-    y = -log10(p_adj),
-    colour = significant
-  )
-) +
-  geom_point(
-    alpha = 0.7,
-    size = 2
-  ) +
-  geom_hline(
-    yintercept = -log10(0.05),
-    linetype = "dashed"
+# The 10 most significant proteins (for labels)
+top10_labels <- regression_results %>%
+  arrange(p_adj) %>%
+  slice(1:10)
+
+# Volcano plot
+ggplot(regression_results, aes(x = log2FC, y = -log10(p_adj), colour = group)) +
+  geom_point(alpha = 0.8, size = 2) +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed") +
+  geom_vline(xintercept = c(-0.2, 0.2), linetype = "dotted", colour = "grey50") +
+  geom_text(
+    data = top10_labels,
+    aes(label = protein),
+    size = 3,
+    vjust = -0.8,
+    check_overlap = TRUE,
+    show.legend = FALSE
   ) +
   scale_colour_manual(
     values = c(
-      "Significant" = "#d73027",
-      "Not significant" = "grey70"
-    )
+      "Higher in Old (FDR < 0.05)"   = "#D96B27",
+      "Higher in Young (FDR < 0.05)" = "#2B5C8F",
+      "Not significant"              = "grey70"
+    ),
+    name = NULL
   ) +
-  theme_bw() +
+  theme_classic() +
+  theme(legend.position = "bottom") +
   labs(
-    title = "Differences in Protein Expression Between Young and Older Adults",
-    subtitle = "Linear regression adjusted for batch, sex, and CMV status",
-    x = "Log2 Fold Change (Older Adult - Young Adult)",
-    y = "-log10(FDR)",
-    colour = ""
+    x = "Effect (NPX, log2; Old vs Young)",
+    y = "-log10(FDR)"
   )
-
-
 ```
 Each point represents a single protein. The horizontal dotted line indicates the significance threshold (FDR = 0.05). Proteins above this line are considered to differ significantly between young and older adults. Points higher on the y-axis represent proteins with a stronger statistical association with age group. Positive log2 fold changes indicate higher expression in older adults, while negative values indicate higher expression in young adults.
 
 After Benjamini-Hochberg correction, 236 proteins remained significantly associated with age group (FDR < 0.05). The majority of the significant proteins exhibited a positive log2 fold change, indicating higher expression in older adults.
 
-###STEP G: MOST SIGNIFICANT PROTEINS
+### STEP G: MOST SIGNIFICANT PROTEINS
 
 ```{r}
 top10 <- regression_results %>%
@@ -1039,6 +1047,7 @@ A linear regression model was performed for 1,322 proteins, adjusted for batch, 
 
 
 ##Part 4: Machine Learning
+
 Research question:
 Can age group (Young Adult vs. Older Adult) be predicted based on plasma protein expression?
 
