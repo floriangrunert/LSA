@@ -1,0 +1,1394 @@
+---
+title: "Group project - Dataset 1: Olink-age"
+output:
+  word_document: default
+  html_document: default
+  pdf_document: default
+date: "2026-11-19"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+#install.packages("limma")
+```
+
+
+##PART 1: Explore, preprocess and quality-control the data
+
+## R Markdown
+read the csv files
+```{r cars}
+#Loading the required packages
+library(tidyverse)
+
+
+#Reading the data 
+sample_data <- read_csv("../Data/sample_metadata.csv")
+protein_raw <-read_csv("../Data/proteins_npx_raw.csv")
+protein_anno <- read_csv("../Data/protein_annotation.csv")
+
+head(sample_data, 5)
+head(protein_raw, 5)
+head(protein_anno, 5)
+
+```
+###STAP A:  EXPLORING DATA STRUCTURES AND VARIABLE TYPES
+
+```{r data-dimensions}
+#1.Checking the dimensions of the datasets
+dim(sample_data)
+dim(protein_raw)
+dim(protein_anno)
+
+#2. Biological sampling distribution
+table(sample_data$subject.biologicalSex, dnn = "Geslacht") #number of men and women
+table(sample_data$cmv_status, dnn = "CMV Status") #Number of subjects who tested positive for CMV and those who tested negative for CMV
+table(sample_data$subject.ageGroup, dnn = "Leeftijdsgroep")#hoeveel proefpersonen in jonge vs oudere leeftijdsgroup
+
+#3.inspecting datatypes
+str(sample_data)
+str(protein_raw)
+str(protein_anno)
+
+#4.Quality Control: Verify that all samples have a unique ID (no “NA” entries)
+sum(is.na(sample_data$sample_kit_id))
+sum(is.na(protein_raw$sample_kit_id))
+
+```
+Krijgen 2x 0 als antwoord bij kwaliteitscontrole. Dit wilt zeggen dat er geen "anonieme" stalen of kwijtgeraakte IDs zijn (NA's). Dit wilt zeggen dat we de 2 datasets veilig aan elkaar kunnen linken.
+
+##STAP B: Viewing missing values 
+
+1. METADATA
+Missing-values in kaart brengen
+```{r missing-meta}
+#Number of missing values (overall)
+colSums(is.na(sample_data))
+sum(is.na(sample_data)) #Total number of NAs in the entire table
+mean(is.na(sample_data))*100 #Overall percentage of empty cells
+
+missing_metadata <- sample_data %>%
+  summarise(across(everything(), ~sum(is.na(.)))) %>%  
+  pivot_longer(everything(), names_to = "Variable", values_to = "missing_values") %>%
+  mutate(Missing_Percentage = (missing_values / nrow(sample_data)) * 100) %>%
+  arrange(desc(Missing_Percentage))
+
+print(missing_metadata, n = 40)
+```
+Missing metadata plot
+```{r}
+ggplot(
+  missing_metadata,
+  aes(x = Missing_Percentage)
+) +
+  geom_histogram(
+    bins = 20,
+    fill = "#2E8B57",
+    colour = "black"
+  ) +
+  geom_vline(
+    xintercept = 75,  
+    colour = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  theme_bw() +
+  labs(
+    title = "Distribution of Missing Values in Metadata",
+    x = "% Missing values",
+    y = "Number of variables"
+  )
+```
+
+
+Based on the plot, we can see that several metadata variables have more than 75% missing values. Such variables provide little useful information and can skew subsequent analyses. Therefore, these variables were excluded.
+
+```{r}
+# Remove metadata variables with more than 75% missing values
+# Create a cleaned version of the metadata
+data_clean <- sample_data %>%
+  select(where(~ mean(is.na(.)) <= 0.75))
+```
+
+In various clinical blood tests, the same number of missing values (10) was observed each time. Therefore, an investigation was conducted to determine whether these missing values came from the same samples.
+```{r}
+# Variables for which exactly 10 missing values were found
+blood_vars <- c(
+  "bc.wbc",
+  "bc.hemoglobin",
+  "chem.glucose",
+  "chem.sodium",
+  "lip.cholesterol_total"
+)
+
+# Samples with at least one missing blood test result
+missing_samples <- sample_data %>%
+  filter(if_any(all_of(blood_vars), is.na)) %>%
+  select(sample_kit_id, all_of(blood_vars))
+
+nrow(missing_samples)
+
+missing_samples
+```
+This shows that the same 10 subjects are responsible for the missing blood measurements in each instance. This suggests that the missing values are not randomly distributed across the dataset but exhibit a systematic pattern. It is possible that no clinical blood analyses were performed for these samples or that the results were not available. Because proteomics data are available for these samples, they were not removed from the dataset.
+
+2.PROTEIN-RAW
+```{r missing-meta-globaal}
+#Nimber of missing values (overall)
+colSums(is.na(protein_raw))
+sum(is.na(protein_raw)) #Total number of NAs in the entire table
+mean(is.na(protein_raw))*100 #Overall percentage of empty cells
+```
+Missing values
+```{r}
+missing_proteins_raw <- protein_raw %>%
+  summarise(across(everything(), ~sum(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "Variable", values_to = "missing_values") %>%
+  mutate(Missing_Percentage = (missing_values / nrow(protein_raw)) * 100) %>%
+  arrange(desc(Missing_Percentage))
+
+print(missing_proteins_raw, n = 40)
+
+```
+Missing proteins plot
+```{r missing-metadata-plot}
+ggplot(
+  missing_proteins_raw,
+  aes(x = Missing_Percentage)
+) +
+  geom_histogram(
+    bins = 20,
+    fill = "#2E8B57",
+    colour = "black"
+  ) +
+  geom_vline(
+    xintercept = 80,
+    colour = "red",
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  theme_bw() +
+  labs(
+    title = "Distribution of Missing Values by Protein",
+    x = "% Missing values",
+    y = "Number of proteins"
+  )
+```
+```{r}
+top18 <- missing_proteins_raw %>%
+  arrange(desc(Missing_Percentage)) %>%
+  head(18)
+
+ggplot(top18, aes(x = reorder(Variable, Missing_Percentage),
+                  y = Missing_Percentage)) +
+  geom_col(fill = "seagreen") +
+  coord_flip() +
+  labs(title = "The 18 types of protein with the most missing values",
+       x = "Protein", y = "% Missing values") +
+  theme_bw()
+```
+Based on the plot, we see that 9 proteins have more than 80% missing values, and another 9 proteins have approximately 18%. The two groups add up exactly (82% + 18% = 100%), which suggests that these are the same assay saved under an old and a new name. Therefore, we will not remove these proteins, but will merge the duplicates in step C. This ensures that no information is lost.
+
+###STAP C: Search for duplicate assays
+In the annotation table, we check whether there are any proteins linked to the same Olink assay via the `same_assay_as` variable. Such proteins represent the same underlying measurement signal and can lead to redundant information in the dataset.
+```{r}
+# Find proteins that are linked to the same assay
+duplicate_assays <- protein_anno %>%
+  filter(!is.na(same_assay_as))
+
+# See how many there are
+nrow(duplicate_assays)
+
+# See which proteins they are
+duplicate_assays %>%
+  select(protein, same_assay_as)
+```
+
+Eighteen proteins were identified in the “same_assay_as” column, corresponding to 9 unique pairs of duplicate assays. We will merge these in the next step because they actually represent the same measurement.
+
+Merging the duplicates
+```{r}
+pairs_df <- protein_anno %>%
+  filter(!is.na(same_assay_as)) %>%
+  arrange(n_missing) %>%
+  distinct(olink_id, .keep_all = TRUE)
+
+protein_clean <- protein_raw
+
+for (i in seq_len(nrow(pairs_df))) {
+
+  new_col <- pairs_df$protein[i]
+  old_col <- pairs_df$same_assay_as[i]
+
+  protein_clean[[new_col]] <-
+    coalesce(protein_clean[[new_col]],
+             protein_clean[[old_col]])
+
+  protein_clean[[old_col]] <- NULL
+}
+#Check to see if we have 9 fewer protein columns
+dim(protein_raw)
+dim(protein_clean)
+```
+
+After modifying the protein matrix, the annotation matrix must also be modified.
+```{r}
+protein_anno_clean <- protein_anno %>%
+  filter(!protein %in% pairs_df$same_assay_as)
+```
+
+Now we want to determine whether this is actually an improvement. We'll check the missing values again.
+```{r}
+# Number of missing values
+sum(is.na(protein_clean))
+
+# % missing values
+mean(is.na(protein_clean)) * 100
+```
+
+This means that 0.21% of all values are missing. After merging the duplicate assay pairs, the missingness was re-evaluated. There were 2,683 missing values remaining, which corresponds to only 0.21% of all measurements. This indicates that, after preprocessing, the dataset contains only a very limited number of missing values.
+
+
+###STEP D: Proteins Below the Limit of Detection (LOD)
+
+To evaluate the quality of the protein measurements, the percentage of values below the limit of detection (LOD) was examined for each protein. Proteins for which a large proportion of the measurements fall below the limit of detection may not contain sufficient reliable information
+```{r}
+summary(protein_anno_clean$pct_below_lod)
+
+table(protein_anno_clean$pct_below_lod > 50)
+
+lod_summary <- data.frame(
+  categorie = c("≤ 50% below LOD", "> 50% below LOD"),
+  aantal = c(
+    sum(protein_anno_clean$pct_below_lod <= 50),
+    sum(protein_anno_clean$pct_below_lod > 50)
+  )
+)
+
+ggplot(lod_summary,
+       aes(x = categorie,
+           y = aantal,
+           fill = categorie)) +
+  geom_col() +
+  theme_bw() +
+  scale_fill_manual(
+    values = c("#2E8B57", "#B22222")
+  ) +
+  labs(
+    title = "Number of proteins above and below the LOD threshold",
+    x = "",
+    y = "Number of proteins"
+  ) +
+  theme(legend.position = "none")
+```
+
+Proteins with more than 50% of their values below the detection limit were removed. For these proteins, the majority of the measurements could not be reliably quantified, meaning they provided little useful information for further analysis.
+```{r}
+#Eiwitten met >50% metingen onder LOD verwijderen
+protein_above_lod <- protein_anno_clean$protein[
+  protein_anno_clean$pct_below_lod <= 50
+]
+
+protein_filtered <- protein_clean %>%
+  select(sample_kit_id, all_of(protein_above_lod))
+
+# Controle aantal overblijvende eiwitten
+ncol(protein_filtered)
+
+```
+A total of 150 proteins were removed because more than 50% of their measurements were below the detection limit. After this filtering, 1,322 proteins remained available for further analysis.
+
+###STAP E: Onmogelijke data verwijderen
+
+Naast ontbrekende waarden werd ook gecontroleerd op biologisch onwaarschijnlijke of onmogelijke waarden in de metadata. Hierbij werd specifiek gekeken naar negatieve waarden en nulwaarden in numerieke variabelen.
+```{r}
+numeric_vars <- sample_data %>%
+  select(where(is.numeric))
+
+#Controle op 0 waarden
+zero_counts <- sapply(
+  numeric_vars,
+  function(x) sum(x == 0, na.rm = TRUE)
+)
+
+zero_counts[zero_counts > 0]
+
+#Controle op negatieve waarden
+negative_counts <- sapply(
+  numeric_vars,
+  function(x) sum(x < 0, na.rm = TRUE)
+)
+
+negative_counts[negative_counts > 0]
+
+```
+No negative values were found. However, 2 zero values were identified for BMI (am.bmi) and 6 zero values for body weight (am.weight). Because a BMI or body weight of zero is biologically impossible, these values were replaced with NA.
+
+Correction of impossible data
+```{r}
+data_clean <- data_clean %>%
+  mutate(
+    am.bmi = na_if(am.bmi, 0),
+    am.weight = na_if(am.weight, 0)
+  )
+
+summary(data_clean$am.bmi)
+summary(data_clean$am.weight)
+```
+
+###STEP F: EVALUATE THE NEED FOR TRANSFORMATION?
+
+Before performing further multivariate analyses, we investigated whether an additional transformation of the protein expression values was necessary. Olink NPX values are reported on a log2 scale by default. To assess this, we visualized the distributions of a random selection of proteins.
+
+Correction of invalid data
+```{r}
+set.seed(123)
+
+selected_proteins <- sample(
+  colnames(protein_filtered)[-1],
+  20
+)
+
+plot_data <- protein_filtered %>%
+  select(sample_kit_id, all_of(selected_proteins)) %>%
+  pivot_longer(
+    cols = -sample_kit_id,
+    names_to = "Protein",
+    values_to = "NPX"
+  )
+
+ggplot(plot_data, aes(x = NPX)) +
+  geom_histogram(
+    bins = 30,
+    fill = "#2E8B57",
+    color = "black"
+  ) +
+  facet_wrap(~Protein, ncol = 5) +
+  theme_bw() +
+  labs(
+    title = "Distribution of 20 randomly selected proteins",
+    x = "NPX-value",
+    y = "Frequency"
+  )
+```
+
+Most of the selected proteins exhibit a relatively symmetrical distribution without pronounced right-skewness. This pattern is consistent with data that have already been log2-transformed. Therefore, no additional log transformation was applied.
+
+
+###STEP G: OUTLIERS
+
+Finally, the protein expression data were checked for possible outliers. Outliers were identified using the IQR rule (1.5 × IQR). Because extreme protein values may also have a biological cause, these observations were not automatically removed.
+```{r}
+protein_numeric <- protein_filtered %>%
+  select(-sample_kit_id)
+
+outliers <- lapply(protein_numeric, function(x) {
+
+  Q1 <- quantile(x, 0.25, na.rm = TRUE)
+  Q3 <- quantile(x, 0.75, na.rm = TRUE)
+  IQR <- Q3 - Q1
+
+  which(
+    x < (Q1 - 1.5 * IQR) |
+    x > (Q3 + 1.5 * IQR)
+  )
+})
+lengths(outliers)
+```
+Although a few potential outliers were identified using the IQR rule, they were not removed. The distributions of the proteins suggested that these values were biological rather than technical in nature.
+
+
+###STEP H: Principal Component Analysis (PCA) and Batch Effect Analysis
+
+To examine the overall structure of the dataset, a Principal Component Analysis (PCA) was performed. PCA allows us to determine whether samples spontaneously cluster based on biological characteristics (such as age group and CMV status) or technical factors (such as Olink batch or plate ID).
+
+PCA ON BATCH EFFECT
+```{r}
+library(limma)
+library(ggplot2)
+
+
+# 1. Expression: sample_kit_id as row names, the rest as a numeric matrix (samples × proteins)
+expr_mat <- as.data.frame(protein_filtered)
+rownames(expr_mat) <- expr_mat$sample_kit_id
+expr_mat$sample_kit_id <- NULL
+expr_mat <- as.matrix(expr_mat)
+mode(expr_mat) <- "numeric"
+
+# 2. Metadata in the same order as the samples
+metadata_pca <- as.data.frame(data_clean)
+metadata_pca <- metadata_pca[match(rownames(expr_mat), metadata_pca$sample_kit_id), ]
+stopifnot(!anyNA(metadata_pca$sample_kit_id),
+          all(rownames(expr_mat) == metadata_pca$sample_kit_id))
+
+# 3. Batch variable (first check if there is more than one level)
+table(metadata_pca$olink_batch_id)
+table(metadata_pca$olink_plate_id)
+
+batch <- as.factor(metadata_pca$olink_batch_id)
+# Does olink_batch_id have only one level? If so, use the plate:
+# batch <- as.factor(metadata_pca$olink_plate_id) 
+stopifnot(nlevels(batch) > 1)
+
+# 4. Biology to be protected (check the NAs in these columns first)
+colSums(is.na(metadata_pca[, c("subject.ageGroup", "subject.biologicalSex", "sample.visitName")]))
+design <- model.matrix(~ subject.ageGroup + subject.biologicalSex + sample.visitName,
+                       data = metadata_pca)
+
+# 5. Batchcorrection (limma wil proteins x samples -> t())
+expr_corr <- removeBatchEffect(t(expr_mat), batch = batch, design = design)
+expr_corr <- t(expr_corr)   # terug samples x proteïnen
+
+# 6. PCA before and after
+run_pca <- function(m) {
+  m <- m[, colSums(is.na(m)) == 0 & apply(m, 2, sd) > 0]
+  prcomp(m, center = TRUE, scale. = TRUE)
+}
+pca_voor <- run_pca(expr_mat)
+pca_na   <- run_pca(expr_corr)
+
+plot_pca <- function(p, titel) {
+  v <- summary(p)$importance[2, ] * 100
+  ggplot(data.frame(PC1 = p$x[, 1], PC2 = p$x[, 2], Batch = batch),
+         aes(PC1, PC2, colour = Batch)) +
+    geom_point(alpha = 0.7, size = 2) +
+    theme_bw() +
+    labs(title = titel,
+         x = sprintf("PC1 (%.1f%%)", v[1]),
+         y = sprintf("PC2 (%.1f%%)", v[2]),
+         colour = "Batch")
+}
+
+plot_pca(pca_voor, "PCA according to Olink batch (before correction)")
+plot_pca(pca_na, "PCA according to Olink batch (after correction)")
+```
+The PCA shows partial clustering by Olink batch. This suggests that batch effects may contribute to some of the variation in the proteomics data. After correction, the batches are better mixed, confirming that some of the variation is technical.
+
+PCA AGE
+````{r}
+ggplot(
+  data.frame(
+    PC1 = pca_na$x[,1],
+    PC2 = pca_na$x[,2],
+    AgeGroup = metadata_pca$subject.ageGroup
+  ),
+  aes(
+    PC1,
+    PC2,
+    colour = AgeGroup
+  )
+) +
+  geom_point(alpha = 0.7) +
+  theme_bw()
+````
+The age groups show significant overlap. Although a slight trend appears to be visible, the two groups are not clearly separated from one another.
+
+
+PCA CONCLUSION:
+The PCA shows that the samples cluster partly by batch, indicating a technical batch effect. After correction using `removeBatchEffect`, the batches are better mixed. We use these corrected data solely for visualization purposes. In the statistical models (Parts 2 and 3), we work with the original data and include batch as a covariate, so that the age effect is estimated for the same batch.
+
+
+###STEP I: Quality Control for Further Analysis
+
+After preprocessing, a final quality control check was performed. Duplicate assays were merged, proteins with more than 50% of values below the detection limit were removed, and potential technical batch effects were evaluated via PCA. The distribution of the NPX values confirmed that no additional log transformation was necessary
+
+```{r}
+protein_values <- select(protein_filtered, -sample_kit_id)
+
+cat("Number of samples:", nrow(protein_values), "\n")
+cat("Neumber of proteins:", ncol(protein_values), "\n")
+cat("Number of missing values:", sum(is.na(protein_values)), "\n")
+cat("Percentage missing:", round(mean(is.na(protein_values)) * 100, 2), "%\n")
+```
+After quality control and filtering, 867 samples and 1,322 proteins remained for further analysis. 0.21% of the values are still missing, so the dataset is ready for downstream analysis.
+
+CONCLUSION:
+After preprocessing, a final quality control was performed. Duplicate assays were merged, proteins with more than 50% of values below the detection limit were removed, and technical batch effects were evaluated via PCA. The distribution of the NPX values confirmed that no additional log transformation was necessary. Batch will be included as a covariate in the subsequent models.
+
+## Part 2
+
+**Research question:**
+“Does the plasma expression of the aging protein CGA increase significantly with age in healthy adults at baseline, when adjusted for CMV serostatus and biological sex?”
+
+**Hypothesis:**
+- **H0:** At baseline, there is no statistically significant association between age and plasma expression of CGA (Beta = 0), adjusted for CMV serostatus and biological sex.
+- **H1:** At baseline, plasma expression of GDF15 increases significantly with age (Beta > 0), independent of CMV serostatus and biological sex.
+
+**Variables:**
+- **Outcome (dependent variable):** `GDF15` (continuous NPX value on a log2 scale from `protein_clean`).
+- **Main predictor:** Age Group (categorical)
+- **Covariates (confounders):** `cmv_status` (categorical: Negative vs. Positive), `subject.biologicalSex` (categorical: Female vs. Male), and batch effect (categorical)
+- **Independent unit:** One baseline measurement (earliest pre-vaccination sample) per unique donor (`subject.subjectGuid`, n = 96).
+
+**Statistical model:**
+$$\text{CGA (NPX)} = \beta_0 + \beta_1 \cdot \text{Age group} + \beta_2 \cdot \text{CMV} + \beta_3 \cdot \text{Sex} + \beta_4 \cdot \text{Batch} + \varepsilon$$
+
+
+
+```{r}
+library(tidyverse)
+library(broom)
+library(car)
+library(patchwork)
+
+```
+
+# STAP 1: Link data and create df_baseline --> 1 sample per patient
+```{r}
+# STAP 1: Link data and create df_baseline --> 1 baseline sample per patient
+
+chosen_protein <- "CGA"
+
+baseline_samples_p2 <- data_clean %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+df_baseline <- inner_join(
+  baseline_samples_p2 %>%
+    select(
+      sample_kit_id,
+      donor_id  = `subject.subjectGuid`,
+      age_group = `subject.ageGroup`,
+      age_num   = `sample.subjectAgeAtDraw`,
+      cmv       = `cmv_status`,
+      sex       = `subject.biologicalSex`,
+      batch     = `olink_batch_id`
+    ),
+  protein_clean %>%
+    select(
+      sample_kit_id,
+      protein_npx = all_of(chosen_protein)
+    ),
+  by = "sample_kit_id"
+) %>%
+  mutate(
+    protein_npx = as.numeric(protein_npx),
+    age_group   = factor(age_group),
+    age_group   = if ("Young Adult" %in% levels(age_group)) relevel(age_group, ref = "Young Adult") else age_group,
+    cmv         = factor(cmv),
+    sex         = factor(sex),
+    batch       = factor(batch)
+  ) %>%
+  drop_na(protein_npx, age_group, cmv, sex, batch)
+
+
+```
+
+# STAP 2: Fitting a Multivariate Linear Regression Model
+```{r}
+model_part2 <- lm(protein_npx ~ age_group + batch + cmv + sex, data = df_baseline)
+
+cat("\n--- Model Summary ---\n")
+print(summary(model_part2))
+
+coef_table <- tidy(model_part2, conf.int = TRUE) %>%
+  mutate(fold_change_est = 2^estimate)
+
+cat("\n--- Coëfficiënten en 95% betrouwbaarheidsintervallen ---\n")
+print(coef_table)
+
+# Vergelijk model mét age_group vs. model zonder age_group
+model_no_age <- lm(protein_npx ~ batch + cmv + sex, data = df_baseline)
+cat("\n--- ANOVA: Toegevoegde waarde van age_group ---\n")
+print(anova(model_no_age, model_part2))
+```
+(Intercept) (0.915): This is the average initial value of the
+
+Overall model fit: The model explains 59.9% of the variance in plasma CGA (Adjusted R² = 0.599, R² = 0.624, F(6,89) = 24.65, model p < 2.2 × 10⁻¹⁶).
+
+Age group (age_group: Older Adult vs. Young Adult): Older adults have, on average, +1.65 log₂ NPX more CGA (95% CI: 1.25; 2.04; t = 8.31; p = 1.00 × 10⁻¹²). This translates to a 3.14-fold increase (2^1.649 = 3.14), independent of batch, CMV, and sex. The nested ANOVA also confirms that age_group adds significant explained variance (F(1, 89) = 69.06, p = 1.00 × 10⁻¹²).
+
+Biological sex (sexMale vs. Female): On average, men have -1.21 log₂ NPX less CGA than women (95% CI: [-1.58; -0.85], p = 3.06 × 10⁻⁹; 0.43-fold, or approximately 57% lower).
+
+CMV status (cmvPositive vs. Negative): No significant main effect (beta = +0.24 log₂ NPX, 95% CI: [-0.12; 0.59], p = 0.188; 1.18-fold).
+
+Batch effects (batch vs. reference 20201752): batch20211036 (beta = +0.13, p = 0.584) and batch20211037 (beta = -0.01, p = 0.967) do not differ, but batch20212223 is significantly lower (beta = -1.29 × log2 NPX, 95% CI: [-2.11; -0.47], p = 0.00244; 0.41-fold). Due to the skewed distribution of age groups across the batches (e.g., 32 young vs. 10 old in 20201752), correction for batch was necessary.
+# STEP 3: Model Assumptions and Sensitivity Analyses
+```{r}
+# 3A. Multicollineariteit checken (VIF / GVIF^(1/(2*Df)) moet < 5 zijn)
+cat("\n--- Variance Inflation Factors (VIF) ---\n")
+print(vif(model_part2))
+
+# 3B. Diagnostische plots (netjes opslaan zonder platgedrukte assen)
+png("fig_part2_diagnostics_cga.png", width = 1600, height = 1400, res = 200)
+par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+plot(model_part2)
+dev.off()
+
+# Ook weergeven in RStudio
+par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+plot(model_part2)
+par(mfrow = c(1, 1))
+
+# 3C. Gevoeligheidsanalyse: interactie tussen age_group en cmv
+model_int <- lm(protein_npx ~ age_group * cmv + batch + sex, data = df_baseline)
+cat("\n--- Gevoeligheidsanalyse: Interactie age_group * cmv ---\n")
+print(anova(model_part2, model_int))
+print(summary(model_int)$coefficients)
+
+# 3D. Controle batch-verdeling over de leeftijdsgroepen
+cat("\n--- Verdeling donoren per batch en leeftijdsgroep ---\n")
+print(table(Batch = df_baseline$batch, AgeGroup = df_baseline$age_group))
+```
+## Analyses
+
+1. Multicollinearity (VIF): No overlap among predictors
+All GVIF^(1/(2*Df)) values are close to 1.0 (1.02 to 1.13), well below the critical threshold of 2. age_group, batch, cmv, and sex each provide independent information; therefore, your estimate of the age effect is not distorted by multicollinearity among the variables.
+
+2. Sensitivity analysis (nested ANOVA for the age_group * cmv interaction)
+
+The nested ANOVA between the additive model and the interaction model is not significant (Delta RSS = 0.076, F(1, 88) = 0.102, p = 0.750; beta(interaction) = +0.116, p = 0.750$). Thus, the age-related increase in CGA does not differ between CMV-positive and CMV-negative donors.
+The original main model without the interaction term is therefore sufficient and more parsimonious.
+
+3. Batch Distribution (table) — Explains your leverage points and the batch effect
+All four batches (20201752, 20211036, 20211037, and 20212223) contain both Young Adults and Older Adults. The first batch (20201752, 42 samples) was your reference batch, while 20212223 contains only 4 donors (2 Young Adults, 2 Older Adults) This immediately explains two things from your earlier plots: The 4 data points with higher leverage ($0{,}26$–$0{,}30$) on the right side of the Residuals vs. Leverage plot are exactly the 4 donors from that small batch, 20212223. Because there is a slight skew in how young and old donors are distributed across the other batches (e.g., 32 young vs. 10 old in 20201752, and 6 young vs. 17 old in 20211037), batch correction was necessary to properly separate biological age from technical batch differences.
+
+## Plots
+1. Residuals vs. Fitted (top left): The red trendline shows a clear dip around predicted values of 1 to 2 instead of lying completely flat at zero. Because the model contains only categorical variables (age_group, sex, cmv, and batch), this kink does not indicate nonlinearity in a continuous predictor, but rather small residual differences between specific subgroups (amplified by a few low outliers that are not fully captured by the additive main model without interaction terms).
+
+2. Q-Q Residuals (top right): Almost all the data points lie closely along the slanted dotted line, with only a few slight outliers at the very ends. The residuals (the remaining errors from your model) are neatly normally distributed, making the p-values and 95% confidence intervals reliable.
+
+3. Scale-Location (bottom left): The red line is fairly horizontal, and the spread of the points is roughly the same across all predicted values (fitted values from -1 to 3). Conclusion: Homoscedasticity is present (equal variance of the errors across all groups).
+
+4. Residuals vs. Leverage (bottom right): On the right are five data points with somewhat higher leverage (around 0.26–0.30; likely donors in the small batch batch20212223), but not a single point exceeds the dotted line representing Cook’s distance (0.5). Conclusion: There are no influential outliers that, on their own, skew your regression results.
+
+# STEP 4: Visualizations
+```{r}
+# STAP 4: Visualisaties
+age_term_name <- grep("^age_group", coef_table$term, value = TRUE)[1]
+age_row  <- coef_table %>% filter(term == age_term_name)
+age_est  <- age_row$estimate
+age_p    <- age_row$p.value
+r2_adj   <- summary(model_part2)$adj.r.squared
+
+pA <- ggplot(df_baseline, aes(x = age_group, y = protein_npx, colour = cmv)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.25, width = 0.55) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.55),
+             alpha = 0.75, size = 2.2) +
+  scale_colour_manual(values = c("Negative" = "#D95F02", "Positive" = "#1B9E77"), name = "CMV status") +
+  labs(
+    title = "CGA by age group & CMV (batch-adjusted model)",
+    subtitle = sprintf("n = %d | Adjusted \u03b2 = %.3f (p = %.2e) | Adj. R\u00b2 = %.2f",
+                       nrow(df_baseline), age_est, age_p, r2_adj),
+    x = "Age group",
+    y = "CGA expression (NPX, log2)"
+  ) +
+  theme_classic(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 10.5),
+    plot.subtitle = element_text(size = 8.8, colour = "grey25"),
+    legend.position = "top"
+  )
+
+forest_tbl <- coef_table %>%
+  filter(term != "(Intercept)", !grepl("^batch", term)) %>%
+  mutate(
+    sig_flag = if_else(p.value < 0.05, "Significant", "Not significant"),
+    label_y = case_when(
+      grepl("^age_group", term) ~ "Age group\n(Older vs. Young)",
+      grepl("^sex", term)       ~ "Sex\n(Male vs. Female)",
+      grepl("^cmv", term)       ~ "CMV\n(Pos. vs. Neg.)",
+      TRUE ~ term
+    ),
+    label_y = factor(label_y, levels = c(
+      "CMV\n(Pos. vs. Neg.)",
+      "Sex\n(Male vs. Female)",
+      "Age group\n(Older vs. Young)"
+    ))
+  )
+
+pB <- ggplot(forest_tbl, aes(x = estimate, y = label_y, colour = sig_flag)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey45", linewidth = 0.8) +
+  geom_errorbar(
+    aes(xmin = conf.low, xmax = conf.high),
+    orientation = "y",
+    height = 0.18,
+    linewidth = 1
+  ) +
+  geom_point(size = 3) +
+  scale_colour_manual(
+    values = c("Significant" = "#B2182B", "Not significant" = "#2B5C8F"),
+    guide = "none"
+  ) +
+  labs(
+    title = "Adjusted effects (95% CI)",
+    subtitle = "Adjusted for batch, CMV & sex",
+    x = "Change in NPX (log2)",
+    y = NULL
+  ) +
+  theme_classic(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", size = 11),
+    plot.subtitle = element_text(size = 8.8, colour = "grey25"),
+    plot.margin = ggplot2::margin(t = 4, r = 18, b = 4, l = 4)
+  )
+
+
+
+
+
+pA <- pA +
+  theme(plot.title.position = "plot", plot.margin = ggplot2::margin(t = 4, r = 22, b = 4, l = 4))
+
+pB <- pB +
+  theme(plot.margin = ggplot2::margin(t = 4, r = 12, b = 4, l = 26))
+
+fig_part2_agegroup <- (pA | pB) +
+  plot_layout(widths = c(1.15, 1)) +
+  plot_annotation(tag_levels = "A") &
+  theme(
+    plot.tag = element_text(face = "bold", size = 12)
+  )
+
+print(fig_part2_agegroup)
+
+
+```
+
+Panel A: CGA by age group, CMV, and batch
+n = 96: The analysis was performed on 96 independent baseline donors.
+Adjusted beta = 1.649 (p = 1.00 × 10⁻¹²): Older adults have, on average, 1.649 NPX (log₂) more CGA than young adults, after adjusting for batch, CMV, and sex. Converted, this is more than 3 times as much protein (2^1.649 = ~3.14), and the extremely low p-value indicates that this difference is highly statistically significant.
+Adjusted R² = 0.60: The full model explains 60% of all differences in CGA expression among the 96 donors.
+The box plots: The median CGA value for Young Adults is around 0.5–0.6 NPX and rises to approximately 1.6 NPX (CMV-negative) and 2.6 NPX (CMV-positive) for Older Adults, while CMV-positive and CMV-negative values largely overlap within both age groups.
+
+Panel B: Adjusted effects (95% CI)
+Age group (Older vs. Young): The estimate is +1.65 NPX with a 95% confidence interval of [1.25; 2.04] (red, significant). Because the entire interval lies well to the right of the zero line, there is a strong positive age effect. Sex (Male vs. Female): The point is at -1.21 NPX with a 95% confidence interval of [-1.59; -0.85] (red, significant). On average, men have CGA values that are approximately 57% lower than women’s (2^-1.228 = ~0.43). CMV (Pos. vs. Neg.): The point lies at 0.24 NPX with a 95% confidence interval of [-0.12; 0.59] (blue, not significant). Because the interval crosses the vertical dotted line at 0, CMV status has no detectable effect on CGA.
+
+# "In a multivariate linear regression model based on $n = 95$ independent baseline donors (ages 25–65 years), plasma GDF15 expression increases significantly with age ($\beta = 0{,}0236\ \log_2\text{ NPX/year}$, 95% CI: $0{,}0184\text{--}0{,}0288$, $p = 3{,}48 \times 10^{-14}$), adjusted for CMV serostatus ($p = 0{,}157$) and biological sex ($p = 0{,}526$). The model explains 45.4% of the variance (adjusted $R^2 = 0{,}454$), multicollinearity is absent ($\text{VIF} \le 1{,}04$), and a quadratic age term does not improve the fit ($p = 0{,}951$). We therefore reject the null hypothesis and confirm that older age is associated with higher GDF15 levels, independent of CMV and sex."
+
+## Part 3: Multiple Testing Study
+In this section, we perform a **Differential Protein Expression (DEA)** analysis on the entire Olink panel to determine which plasma proteins change significantly with biological aging between **young adults** (`Young Adult`) and **older adults** (`Older Adult`).
+
+###STEP A: DEMOGRAPHICS AND PREVENTION OF PSEUDOREPLICATION
+* **Prevention of Pseudoreplication:** The Olink dataset contains repeated longitudinal measurements from the same subjects. Analyzing all 867 samples without correction would result in dependent observations, underestimation of standard errors, and artificially low p-values (false positives). To ensure statistical independence, we strictly filter the dataset to **one baseline sample per unique donor** (`sample.daysSinceFirstVisit == 0`, $N = 96$).
+
+Baseline was defined as all samples with `sample.daysSinceFirstVisit = 0`. This selection includes all available baseline measurements regardless of the specific study visit, while avoiding pseudoreplication by including only one baseline observation per participant.
+
+* **Demographic Balance:** We first map the distribution of unique donors at baseline to check the balance between young and older adults.
+
+```{r}
+library(tidyverse)
+
+# 1. Filter based on 96 independent baseline samples (1 sample per donor on day 0)
+baseline_samples <- sample_data %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+nrow(baseline_samples)
+
+# 2. Visualize the distribution of young adults versus older adults
+ggplot(baseline_samples, aes(x = subject.ageGroup, fill = subject.ageGroup)) +
+  geom_bar(width = 0.5, show.legend = FALSE) +
+  geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.5, fontface = "bold") +
+  scale_fill_manual(values = c("Young Adult" = "#377eb8", "Older Adult" = "#e41a1c")) +
+  theme_minimal() +
+  labs(
+    title = "Demographics of the Baseline Study Population (N = 96)",
+    subtitle = "Number of unique subjects per age group at baseline",
+    x = "Age group",
+    y = "Number of unique donors"
+  ) +
+  ylim(0, 60) +
+  theme(plot.title = element_text(face = "bold"))
+```
+
+###STEP B: FILTERING
+In Part 1, we already applied a filtering step. Proteins with more than 50% of their measurements below the detection limit were removed.
+```{r}
+tested_proteins <- setdiff(
+  colnames(protein_filtered),
+  "sample_kit_id"
+)
+
+length(tested_proteins)
+```
+After quality filtering, 1,322 proteins remained available for the multiple testing analysis.
+
+###STEP C: Data Integration & Multiple Regression by Protein (Model & Confounder Adjustment)
+For each of the proteins tested in Step B, we fitted a multiple linear regression model: $$\text{NPX} \sim \text{ageGroup} + \text{factor(olink\_batch\_id)} + \text{subject.biologicalSex} + \text{cmv\_status}$$
+
+Counterfactor correction for batch, sex, and CMV status.
+
+```{r}
+# 1. Link the filtered protein matrix at baseline to the metadata (long format)
+df_baseline_long <- protein_filtered %>%
+  filter(sample_kit_id %in% baseline_samples$sample_kit_id) %>%
+  pivot_longer(
+    -sample_kit_id,
+    names_to = "protein",
+    values_to = "NPX"
+  ) %>%
+  inner_join(
+    baseline_samples %>%
+      select(
+        sample_kit_id,
+        ageGroup = subject.ageGroup,
+        batch_id = olink_batch_id,
+        sex = subject.biologicalSex,
+        cmv = cmv_status
+      ),
+    by = "sample_kit_id"
+  )
+
+# 2. Fit a multiple linear model for each protein and retrieve the Log2FC and p-value for age
+regression_results <- data.frame(
+  protein = character(),
+  log2FC = numeric(),
+  p_value = numeric()
+)
+
+for(prot in tested_proteins){
+
+  df_temp <- df_baseline_long %>%
+    filter(protein == prot)
+
+  df_temp$ageGroup <- relevel(
+    factor(df_temp$ageGroup),
+    ref = "Young Adult"
+  )
+
+  fit <- lm(
+    NPX ~ ageGroup +
+      factor(batch_id) +
+      sex +
+      cmv,
+    data = df_temp
+  )
+
+  coef_table <- summary(fit)$coefficients
+
+  if("ageGroupOlder Adult" %in% rownames(coef_table)){
+
+    regression_results <- rbind(
+      regression_results,
+      data.frame(
+        protein = prot,
+        log2FC = coef_table[
+          "ageGroupOlder Adult",
+          "Estimate"
+        ],
+        p_value = coef_table[
+          "ageGroupOlder Adult",
+          "Pr(>|t|)"
+        ]
+      )
+    )
+  }
+}
+
+head(regression_results)
+```
+
+### STEP D: MULTIPLE TESTING CORRECTION
+When conducting more than 1,300 independent hypothesis tests simultaneously, a standard significance threshold of $\alpha = 0.05$ would lead to dozens of false-positive findings (Type I errors) due to pure chance.
+
+To prevent this, we apply the Benjamini-Hochberg (BH) procedure to the p-values of the age coefficient. This allows us to control the False Discovery Rate (FDR), meaning that the expected proportion of false discoveries among the significant results remains below 5%.
+
+```{r}
+# Correct for multiple testing with Benjamini-Hochberg FDR
+
+regression_results$p_adj <- p.adjust(
+  regression_results$p_value,
+  method = "BH"
+)
+
+# check first results
+head(regression_results)
+
+#How many significant results
+sum(regression_results$p_adj < 0.05)
+```
+### STEP E: CHECKING ASSUMPTIONS
+The assumptions of linear regression were verified using residual plots and QQ plots for a representative model.
+To verify this, we select one representative protein (we choose GDF15, which was used in Part 2).
+```{r}
+library(tidyverse)
+cga_data <- protein_filtered %>%
+  select(sample_kit_id, CGA) %>%
+  inner_join(
+    baseline_samples %>%
+      select(
+        sample_kit_id,
+        subject.ageGroup,
+        olink_batch_id,
+        subject.biologicalSex,
+        cmv_status
+      ),
+    by = "sample_kit_id"
+  ) %>%
+  mutate(
+    subject.ageGroup = relevel(factor(subject.ageGroup), ref = "Young Adult")
+  )
+
+fit_cga <- lm(
+  CGA ~ subject.ageGroup +
+    factor(olink_batch_id) +
+    subject.biologicalSex +
+    cmv_status,
+  data = cga_data
+)
+
+plot(fit_cga, which = 1)  # residuals vs fitted
+plot(fit_cga, which = 2)  # Q-Q plot
+summary(fit_cga)
+
+```
+The assumptions of the linear model were tested using GDF15 as a representative protein. The residuals-versus-fitted plot showed no clear systematic pattern, indicating a reasonably constant dispersion of the residuals. Since all predictors are categorical, linearity is not an issue here. The QQ plot showed good agreement in the middle section, but a few observations (rows 36, 65, and 85) were clearly above the line at the top, indicating a slight right-skewness.
+
+```{r}
+top3 <- order(cga_data$CGA, decreasing = TRUE)[1:3]
+
+top3              # rijnummers
+cga_data[top3, ]  # waarden en gegevens van die rijen
+
+fit_zonder <- lm(formula(fit_cga), data = cga_data[-c(32, 11,7), ])
+summary(fit_zonder)
+summary(fit_zonder)$coefficients["subject.ageGroupYoung Adult", ]
+```
+To determine whether these three observations influenced the results, the model was refitted without these individuals. The age effect remained virtually unchanged: older individuals had, on average, 0.65 NPX more GDF15 in the full model and 0.70 NPX more without the three observations (p < 0.001 in both models), so the conclusion is robust. We retained the observations in the main analysis because they may reflect genuine biological variation.
+
+Limitation: The assumptions were checked only for GDF15 and not for each of the 1,322 proteins individually. Since the data are log2-transformed and linear regression is fairly robust at n ≈ 96, we expect this to have little impact on the results.
+
+###STEP F: VISUALIZATION
+```{r}
+# Adding significance label
+
+regression_results <- regression_results %>%
+  mutate(
+    significant = ifelse(
+      p_adj < 0.05,
+      "Significant",
+      "Not significant"
+    )
+  )
+
+#Volcano plot 
+ggplot(
+  regression_results,
+  aes(
+    x = log2FC,
+    y = -log10(p_adj),
+    colour = significant
+  )
+) +
+  geom_point(
+    alpha = 0.7,
+    size = 2
+  ) +
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed"
+  ) +
+  scale_colour_manual(
+    values = c(
+      "Significant" = "#d73027",
+      "Not significant" = "grey70"
+    )
+  ) +
+  theme_bw() +
+  labs(
+    title = "Differences in Protein Expression Between Young and Older Adults",
+    subtitle = "Linear regression adjusted for batch, sex, and CMV status",
+    x = "Log2 Fold Change (Older Adult - Young Adult)",
+    y = "-log10(FDR)",
+    colour = ""
+  )
+
+
+```
+Each point represents a single protein. The horizontal dotted line indicates the significance threshold (FDR = 0.05). Proteins above this line are considered to differ significantly between young and older adults. Points higher on the y-axis represent proteins with a stronger statistical association with age group. Positive log2 fold changes indicate higher expression in older adults, while negative values indicate higher expression in young adults.
+
+After Benjamini-Hochberg correction, 236 proteins remained significantly associated with age group (FDR < 0.05). The majority of the significant proteins exhibited a positive log2 fold change, indicating higher expression in older adults.
+
+###STEP G: MOST SIGNIFICANT PROTEINS
+
+```{r}
+top10 <- regression_results %>%
+  arrange(p_adj) %>%
+  slice(1:10)
+
+ggplot(
+  top10,
+  aes(
+    x = reorder(protein, log2FC),
+    y = log2FC,
+    fill = log2FC > 0
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  theme_bw() +
+  scale_fill_manual(
+    values = c(
+      "TRUE" = "#d73027",
+      "FALSE" = "#4575b4"
+    ),
+    guide = "none"
+  ) +
+  labs(
+    title = "Top 10 most significant proteins",
+    subtitle = "Difference Between Older and Young Adults",
+    x = "Protein",
+    y = "Log2 Fold Change (Older - Young)"
+  )
+```
+The ten most significant proteins all showed a positive log2 fold change. This suggests that these proteins are expressed at higher levels in older adults than in young adults. The strongest effects were observed for CGA, CXCL17, EDA2R, and NEFL. GDF15, a known marker of biological aging, was also among this group of strongly associated proteins.
+
+CONCLUSION
+A linear regression model was performed for 1,322 proteins, adjusted for batch, biological sex, and CMV serostatus. After Benjamini-Hochberg correction, 236 proteins remained significantly associated with age group (FDR < 0.05). The majority of these proteins showed higher expression in older adults. The strongest associations were observed for, among others, CGA, CXCL17, EDA2R, NEFL, and GDF15. These results suggest that aging is accompanied by extensive changes in the plasma proteome.
+
+
+##Part 4: Machine Learning
+Research question:
+Can age group (Young Adult vs. Older Adult) be predicted based on plasma protein expression?
+
+**Hypothesis:** H0: A model based on protein profiles does not predict age group any better than chance (AUC = 0.5). H1: A model based on protein profiles predicts age group better than chance (AUC > 0.5).
+
+**Approach:** We compare two classification models using the same train/test split: a random forest applied to all proteins and a LASSO logistic regression, which selects a limited number of proteins on its own. The robustness of the random forest is assessed using 100 repeated splits.
+
+```{r}
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(glmnet)
+library(pROC)
+library(patchwork)
+library(knitr)
+```
+
+### Step A: Baseline Cohort
+
+The dataset contains repeated measurements from the same subjects. If the same person were included in both the training and test sets, the model would recognize that person, and the test results would appear better than they actually are. Therefore, we retain **one baseline sample per donor** (`sample.daysSinceFirstVisit == 0`), so that each row represents an independent individual.
+
+```{r}
+baseline_samples <- data_clean %>%
+  filter(sample.daysSinceFirstVisit == 0) %>%
+  arrange(subject.subjectGuid, sample.subjectAgeAtDraw) %>%
+  distinct(subject.subjectGuid, .keep_all = TRUE)
+
+nrow(baseline_samples)
+table(baseline_samples$subject.ageGroup)
+```
+
+
+### STEP B: Creating the Dataset
+
+Machine learning algorithms expect a matrix in which each row represents a participant, each column represents a protein, and the outcome variable. We omit proteins with missing values in the baseline donors because Random Forest and LASSO do not accept NA values.
+```{r}
+ml_data <- baseline_samples %>%
+  inner_join(protein_filtered, by = "sample_kit_id") %>%
+  mutate(ageGroup = factor(subject.ageGroup, levels = c("Young Adult", "Older Adult")))
+
+all_proteins      <- setdiff(colnames(protein_filtered), "sample_kit_id")
+n_na              <- colSums(is.na(ml_data[all_proteins]))
+complete_proteins <- all_proteins[n_na == 0]
+
+c(donoren = nrow(ml_data),
+  eiwitten_totaal = length(all_proteins),
+  eiwitten_zonder_NA = length(complete_proteins),
+  eiwitten_verwijderd = sum(n_na > 0))
+```
+
+### STEP C: Class Balance
+
+When groups are highly imbalanced, a model can achieve high accuracy by primarily predicting the largest class. That is why we first check whether both groups are well represented.
+
+```{r}
+ggplot(ml_data, aes(x = ageGroup, fill = ageGroup)) +
+  geom_bar(width = 0.6) +
+  geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.5) +
+  scale_fill_manual(values = c("Young Adult" = "#377eb8", "Older Adult" = "#e41a1c")) +
+  theme_bw() +
+  labs(title = "Age group distribution in the machine learning dataset",
+       x = "Age group", y = "Number of participants") +
+  theme(legend.position = "none")
+```
+The distribution across age groups is well-balanced, with 49 young adults and 47 older adults. Therefore, no additional techniques were needed to correct for class imbalance.
+
+### STEP D: Test/Train Split
+
+The goal of machine learning is to make predictions about new, unseen data. Therefore, we split the dataset into training data (80%) and test data (20%). Additionally, we maintain the ratio of young to older adults in both datasets.
+
+```{r}
+set.seed(42)
+train_idx <- createDataPartition(ml_data$ageGroup, p = 0.80, list = FALSE)[, 1]
+
+train_x_raw <- as.data.frame(ml_data[train_idx, complete_proteins])
+test_x_raw  <- as.data.frame(ml_data[-train_idx, complete_proteins])
+train_y     <- ml_data$ageGroup[train_idx]
+test_y      <- ml_data$ageGroup[-train_idx]
+
+cat("Train:", length(train_y), "| Test:", length(test_y), "\n")
+table(train_y)
+table(test_y)
+```
+The machine learning dataset was split into a training set (N = 78) and an independent test set (N = 18). By using stratification, the distribution between young and older adults was preserved. The training set contained 40 young and 38 older adults, while the test set was exactly balanced with 9 young and 9 older adults.
+
+### STEP E: Scaling Without Data Leakage
+
+Machine learning models can be influenced by differences in scale among predictors. Therefore, we first verified whether the protein measurements exhibited comparable distributions and variances. To avoid data leakage, the mean and standard deviation were calculated exclusively on the training set. These parameters were then used to scale both the training and test sets.
+```{r}
+train_means <- colMeans(train_x_raw)
+train_sds   <- apply(train_x_raw, 2, sd)
+
+train_x <- as.data.frame(scale(train_x_raw, center = train_means, scale = train_sds))
+test_x  <- as.data.frame(scale(test_x_raw,  center = train_means, scale = train_sds))
+```
+
+
+```{r}
+set.seed(42)
+selected_proteins <- sample(complete_proteins, 10)
+
+bind_rows(
+  train_x_raw %>%
+    dplyr::select(all_of(selected_proteins)) %>%
+    pivot_longer(everything(), names_to = "protein", values_to = "value") %>%
+    mutate(stage = "Before scaling"),
+  train_x %>%
+    dplyr::select(all_of(selected_proteins)) %>%
+    pivot_longer(everything(), names_to = "protein", values_to = "value") %>%
+    mutate(stage = "After scaling (Z-score)")
+) %>%
+  mutate(stage = factor(stage, levels = c("Before scaling", "After scaling (Z-score)"))) %>%
+  ggplot(aes(x = protein, y = value)) +
+  geom_boxplot(fill = "#2B5C8F", alpha = 0.7) +
+  coord_flip() +
+  facet_wrap(~ stage, scales = "free_x") +
+  labs(title = "Distribution of 10 random proteins before and after scaling",
+       x = NULL, y = "NPX") +
+  theme_classic(base_size = 11)
+```
+Scaling is not strictly necessary for the random forest, but it is for LASSO: the LASSO penalty depends on the scale of the predictors, so proteins must be on the same scale.
+
+### STEP F: Machine Learning Models
+
+We compare two models using the same split and the same scaled data.
+
+### Model 1: Random Forest (all proteins)
+
+Random Forest was chosen because it can handle large numbers of predictors and detect complex relationships between proteins and age groups. Furthermore, the model provides a measure of the importance of individual proteins.
+
+```{r}
+set.seed(42)
+rf_model <- randomForest(x = train_x, y = train_y, ntree = 500, importance = TRUE)
+rf_model
+```
+RANDOM FOREST EVALUATION
+“Older Adult” is the positive class: sensitivity is the proportion of older adults correctly identified as older, and specificity is the proportion of younger adults correctly identified as younger.
+
+```{r}
+rf_pred <- predict(rf_model, newdata = test_x, type = "response")
+rf_prob <- predict(rf_model, newdata = test_x, type = "prob")[, "Older Adult"]
+
+rf_cm <- confusionMatrix(rf_pred, test_y, positive = "Older Adult")
+rf_cm
+
+roc_rf <- roc(response = test_y, predictor = rf_prob,
+              levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
+auc_rf <- as.numeric(auc(roc_rf))
+ci_rf  <- as.numeric(ci.auc(roc_rf))
+c(AUC = auc_rf, CI_laag = ci_rf[1], CI_hoog = ci_rf[3])
+```
+```{r}
+plot_cm <- function(cm, titel) {
+  df <- as.data.frame(cm$table)
+  ggplot(df, aes(x = Reference, y = Prediction, fill = Freq)) +
+    geom_tile(colour = "white") +
+    geom_text(aes(label = Freq), size = 8) +
+    scale_fill_gradient(low = "white", high = "#2B5C8F") +
+    labs(title = titel, x = "Actual class", y = "Predicted class") +
+    theme_bw() +
+    theme(legend.position = "none")
+}
+
+plot_cm(rf_cm, "Confusion matrix: random forest")
+```
+The random forest correctly predicted 17 out of 18 test subjects (94.4% accuracy): all young people were identified, as were 8 out of 9 older adults. One older adult was incorrectly predicted to be young.
+
+The most important proteins according to the random forest.
+
+```{r}
+imp_mat <- importance(rf_model)
+imp_all <- tibble(protein = rownames(imp_mat), gini = imp_mat[, "MeanDecreaseGini"]) %>%
+  arrange(desc(gini))
+
+head(imp_all, 20)
+```
+### Model 2: LASSO Logistic Regression
+
+A standard logistic regression with many proteins applied to only 78 individuals does not work: the groups are perfectly separable (separation), and the model does not converge. LASSO is a logistic regression with an L1 regularization term. This forces most of the coefficients to zero, so that the model itself selects a small number of proteins and remains stable.
+
+```{r}
+set.seed(42)
+y_train_num <- ifelse(train_y == "Older Adult", 1, 0)
+
+cv_lasso <- cv.glmnet(x = as.matrix(train_x), y = y_train_num,
+                      family = "binomial", alpha = 1, nfolds = 5)
+plot(cv_lasso)
+
+lasso_prob  <- as.numeric(predict(cv_lasso, newx = as.matrix(test_x),
+                                  s = "lambda.min", type = "response"))
+lasso_class <- factor(ifelse(lasso_prob > 0.5, "Older Adult", "Young Adult"),
+                      levels = c("Young Adult", "Older Adult"))
+
+lasso_cm <- confusionMatrix(lasso_class, test_y, positive = "Older Adult")
+lasso_cm
+
+roc_lasso <- roc(response = test_y, predictor = lasso_prob,
+                 levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
+auc_lasso <- as.numeric(auc(roc_lasso))
+ci_lasso  <- as.numeric(ci.auc(roc_lasso))
+n_nonzero <- sum(as.numeric(coef(cv_lasso, s = "lambda.min"))[-1] != 0)
+
+c(AUC = auc_lasso, CI_laag = ci_lasso[1], CI_hoog = ci_lasso[3], eiwitten = n_nonzero)
+plot_cm(lasso_cm, "Confusion matrix: LASSO logistic regression")
+```
+```{r}
+lasso_coef <- coef(cv_lasso, s = "lambda.min")
+
+coef_df <- tibble(protein = rownames(lasso_coef)[-1], beta = as.numeric(lasso_coef)[-1]) %>%
+  filter(beta != 0) %>%
+  arrange(desc(abs(beta)))
+
+head(coef_df, 20)
+
+coef_df %>%
+  slice_head(n = 20) %>%
+  mutate(direction = ifelse(beta > 0, "Higher in older adults", "Higher in young adults")) %>%
+  ggplot(aes(x = beta, y = reorder(protein, abs(beta)), fill = direction)) +
+  geom_col(width = 0.72) +
+  scale_fill_manual(values = c("Higher in older adults" = "#D96B27",
+                               "Higher in young adults" = "#2B5C8F"), name = NULL) +
+  labs(title = "LASSO: top proteins by coefficient", x = "Standardised coefficient", y = NULL) +
+  theme_classic(base_size = 11)
+```
+### Step G: Comparison of the Models
+
+Both models are compared on the same test set (n = 18) using several metrics: accuracy, sensitivity, specificity, F1, and AUC.
+
+```{r}
+metrics_tbl <- tibble(
+  Model       = c(sprintf("Random forest (%d proteins)", length(complete_proteins)),
+                  sprintf("LASSO (%d proteins)", n_nonzero)),
+  Accuracy    = unname(c(rf_cm$overall["Accuracy"],    lasso_cm$overall["Accuracy"])),
+  Sensitivity = unname(c(rf_cm$byClass["Sensitivity"], lasso_cm$byClass["Sensitivity"])),
+  Specificity = unname(c(rf_cm$byClass["Specificity"], lasso_cm$byClass["Specificity"])),
+  F1          = unname(c(rf_cm$byClass["F1"],          lasso_cm$byClass["F1"])),
+  AUC         = c(auc_rf, auc_lasso)
+) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+kable(metrics_tbl)
+write_csv(metrics_tbl, "table_part4_metrics.csv")
+```
+
+### Step H: Robustness with 100 Repeated Splits
+
+With only 18 test subjects, a single error can already change the accuracy by approximately 5.5 percentage points. That is why we repeat the stratified 80/20 split 100 times (each time with a new scaling of the training data) and examine the distribution of the random forest’s AUC.
+
+```{r}
+rep_list <- map(1:100, function(r) {
+  set.seed(1000 + r)
+  idx <- createDataPartition(ml_data$ageGroup, p = 0.80, list = FALSE)[, 1]
+  trx <- as.data.frame(ml_data[idx, complete_proteins])
+  tex <- as.data.frame(ml_data[-idx, complete_proteins])
+  m   <- colMeans(trx)
+  s   <- apply(trx, 2, sd)
+  trx <- as.data.frame(scale(trx, center = m, scale = s))
+  tex <- as.data.frame(scale(tex, center = m, scale = s))
+  ytr <- ml_data$ageGroup[idx]
+  yte <- ml_data$ageGroup[-idx]
+  rf  <- randomForest(x = trx, y = ytr, ntree = 500)
+  pr  <- predict(rf, tex, type = "prob")[, "Older Adult"]
+  list(
+    metrics = tibble(
+      auc = as.numeric(auc(roc(yte, pr, levels = c("Young Adult", "Older Adult"),
+                               direction = "<", quiet = TRUE))),
+      acc = mean(predict(rf, tex) == yte)
+    ),
+    preds = tibble(truth = yte, prob = pr)
+  )
+})
+
+rep_res   <- map_dfr(rep_list, "metrics")
+rep_preds <- map_dfr(rep_list, "preds")
+
+rep_res %>% summarise(across(c(auc, acc), list(mean = mean, sd = sd, min = min, max = max)))
+```
+```{r}
+roc_pool <- roc(response = rep_preds$truth, predictor = rep_preds$prob,
+                levels = c("Young Adult", "Older Adult"), direction = "<", quiet = TRUE)
+
+roc_to_df <- function(r) {
+  tibble(fpr = 1 - r$specificities, tpr = r$sensitivities) %>%
+    arrange(fpr, tpr) %>%
+    distinct()
+}
+
+roc_pool_df  <- roc_to_df(roc_pool)
+roc_rf_df    <- roc_to_df(roc_rf)
+roc_lasso_df <- roc_to_df(roc_lasso)
+```
+
+### Step I: Visualization
+
+Panel A shows the ROC curves for both models on the primary test set, along with the pooled curve for the random forest across the 100 splits. Panel B shows the most important proteins identified by the random forest.
+
+```{r}
+lab_pool  <- sprintf("RF, 100 splits (mean AUC %.3f)", mean(rep_res$auc))
+lab_rf    <- sprintf("RF, primary split (AUC %.3f)", auc_rf)
+lab_lasso <- sprintf("LASSO, primary split (AUC %.3f)", auc_lasso)
+cols <- setNames(c("#D96B27", "#E69F00", "#2B5C8F"), c(lab_pool, lab_rf, lab_lasso))
+
+pA <- ggplot() +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "grey60", linewidth = 0.6) +
+  geom_path(data = roc_pool_df,  aes(fpr, tpr, colour = lab_pool),  linewidth = 1.3) +
+  geom_step(data = roc_rf_df,    aes(fpr, tpr, colour = lab_rf),    linewidth = 0.8) +
+  geom_step(data = roc_lasso_df, aes(fpr, tpr, colour = lab_lasso), linewidth = 0.8) +
+  scale_colour_manual(values = cols, name = NULL) +
+  scale_x_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
+  labs(title = "ROC curves",
+       subtitle = sprintf("Mean AUC over 100 splits: %.3f (SD = %.3f)", mean(rep_res$auc), sd(rep_res$auc)),
+       x = "1 - Specificity (False Positive Rate)",
+       y = "Sensitivity (True Positive Rate)") +
+  theme_classic(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 10.5),
+        plot.subtitle = element_text(size = 8.5, colour = "grey25"),
+        legend.position = "bottom", legend.direction = "vertical",
+        legend.text = element_text(size = 8))
+
+pB <- imp_all %>%
+  slice_head(n = 20) %>%
+  ggplot(aes(x = gini, y = reorder(protein, gini))) +
+  geom_col(fill = "#2B5C8F", width = 0.72) +
+  labs(title = "Top 20 predictive proteins",
+       subtitle = "Mean Decrease Gini (Random Forest)",
+       x = "Mean Decrease Gini", y = NULL) +
+  theme_classic(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 10.5),
+        plot.subtitle = element_text(size = 8.5, colour = "grey25"),
+        axis.text.y = element_text(size = 8.5))
+
+fig_part4 <- (pA | pB) +
+  plot_layout(widths = c(1.05, 1.1)) +
+  plot_annotation(tag_levels = "A")
+
+print(fig_part4)
+ggsave("fig_part4_rf_lasso.png", fig_part4, width = 7.5, height = 4.6, dpi = 300)
+```
+
+
+### Conclusion Part 4
+
+Plasma proteins can effectively distinguish between young and older adults. A random forest model based on all 1,316 proteins correctly classified 17 of the 18 test subjects (AUC 0.975; 95% CI 0.917–1.000), and a LASSO model using a limited number of proteins correctly classified all 18. Because the test set is small and the confidence intervals overlap, we cannot conclude that one model is superior. Key predictors such as CXCL17, EDA2R, LTBP2, and GDF15 also emerge from Part 3. The results are based on two extreme age groups and a single cohort without external validation, and demonstrate an association, not causality.
+
+Because the test set contains only 18 individuals, the confidence intervals are wide, and we cannot conclude that one model is better than the other.
+
+LIMITATIONS
+
+- **Small sample size:** only 96 individuals and a test set of 18, resulting in wide confidence intervals; a single error can change the accuracy by approximately 5.6 percentage points.
+- **Two extreme groups:** young versus old without a middle group makes classification easier than predicting age itself.
+- **Batch:** batch is partly related to age group, and the ML data are not batch-corrected. The batch correction from Part 1 used the age group and would leak information about the outcome.
+- **No external validation:** The models have not been tested on an independent cohort, so their generalizability is unknown. 
